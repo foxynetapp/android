@@ -1,0 +1,6 @@
+build/
+dl/
+src/
+out/
+build.log
+vcpkg_*/

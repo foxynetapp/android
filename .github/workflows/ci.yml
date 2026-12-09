@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: foxy-core ref (tag, branch or commit) to build against
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The foxy-core release this app is built against (github.com/foxynetapp/core).
+  CORE_REF: ${{ inputs.core_ref || 'v0.1.0-beta' }}
+  NDK_VERSION: 30.0.16248370
+
+jobs:
+  build:
+    name: debug build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: android
+      - uses: actions/checkout@v4
+        with:
+          repository: foxynetapp/core
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: ./android/.github/actions/toolchain
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+      - name: Default geo files (Xray-core's own)
+        run: ./android/engines/geo/fetch.sh
+      - name: Build and test
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foxy-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14

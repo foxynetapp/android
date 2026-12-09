@@ -1,0 +1,7 @@
+{
+  "name": "foxy-ike-android",
+  "version-string": "0.1.0",
+  "description": "OpenSSL for strongSwan's openssl plugin (Android)",
+  "dependencies": ["openssl"],
+  "builtin-baseline": "69a1a33b4ba2b21e392c17e215ff637290778a97"
+}

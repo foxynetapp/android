@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No cleartext HTTP anywhere: subscriptions and lookups are https only (core refuses other URLs); VPN protocols
+     run on raw sockets inside the engines, which this policy doesn't govern. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

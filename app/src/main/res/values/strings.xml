@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">Foxy</string>
+    <string name="notif_channel">VPN status</string>
+    <string name="notif_connecting">Connecting…</string>
+    <string name="notif_connected">Connected</string>
+    <!-- Android-only text: system surfaces and Android features; the screens use core's catalogs. -->
+    <string name="android_section">Android</string>
+    <string name="per_app">Per-app routing</string>
+    <string name="per_app_off">Off</string>
+    <string name="per_app_only">Only selected</string>
+    <string name="per_app_bypass">Bypass selected</string>
+    <string name="per_app_sum_only">Only %d apps</string>
+    <string name="per_app_sum_bypass">%d apps bypass</string>
+    <string name="per_app_search">Search apps</string>
+    <string name="per_app_system">System apps</string>
+    <string name="per_app_count">%1$d of %2$d selected</string>
+    <string name="per_app_none_only">Nothing selected: all apps use the VPN.</string>
+    <string name="per_app_self">Foxy itself always uses its own VPN.</string>
+    <string name="per_app_reconnect">Reconnect to apply.</string>
+    <string name="always_on">Always-on VPN and kill switch</string>
+    <string name="always_on_off">Off</string>
+    <string name="always_on_on">Always-on</string>
+    <string name="always_on_lockdown">Always-on, blocks traffic without VPN</string>
+    <string name="always_on_unknown">Connect to check</string>
+    <string name="always_on_hint">Android sets these in its own VPN settings. Blocking traffic without VPN is the kill switch.</string>
+    <string name="always_on_reason">Always-on VPN is on</string>
+    <string name="tile_add">Quick Settings tile</string>
+    <string name="tile_add_action">Add</string>
+    <string name="tile_added">Added</string>
+    <string name="tile_manual">Edit Quick Settings and drag Foxy VPN in.</string>
+    <string name="tile_label">Foxy VPN</string>
+    <string name="tile_connecting">Connecting…</string>
+    <string name="tile_failed">Failed. Tap to open</string>
+    <string name="tile_no_server">Add a server</string>
+    <string name="notif_disconnect">Disconnect</string>
+    <string name="notif_cancel">Cancel</string>
+    <string name="notif_public">VPN connected</string>
+    <string name="widget_add">Home screen widget</string>
+    <string name="widget_desc">Connect and disconnect from the home screen</string>
+    <string name="pptp_needs_root">PPTP isn’t possible on Android without root: its GRE data channel needs raw sockets, which Android doesn’t give apps.</string>
+    <string name="widget_connect">Connect</string>
+    <string name="widget_failed">Failed</string>
+</resources>

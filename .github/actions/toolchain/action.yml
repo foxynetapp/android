@@ -1,0 +1,33 @@
+name: Foxy Android toolchain
+description: JDK, Android NDK, Rust with the Android targets and cargo-ndk, and Go for the engines.
+inputs:
+  ndk-version:
+    description: Android NDK version (must match ndkVersion in app/build.gradle.kts)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Android NDK
+      shell: bash
+      run: |
+        echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${{ inputs.ndk-version }}" > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${{ inputs.ndk-version }}" >> "$GITHUB_ENV"
+        echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android,x86_64-linux-android
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: core
+    - name: cargo-ndk
+      shell: bash
+      run: cargo install cargo-ndk --locked
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: android/engines/go/go.mod
+        cache-dependency-path: android/engines/go/go.sum

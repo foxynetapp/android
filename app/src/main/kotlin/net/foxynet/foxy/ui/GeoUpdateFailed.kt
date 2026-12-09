@@ -1,0 +1,50 @@
+package net.foxynet.foxy.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import net.foxynet.foxy.app.GeoFailure
+import net.foxynet.foxy.ui.theme.Foxy
+import net.foxynet.foxy.ui.theme.GlassLevel
+import net.foxynet.foxy.ui.theme.LocalHaze
+import net.foxynet.foxy.ui.theme.glass
+
+/**
+ * A provider geo file didn't download: Retry, keep the files the servers use now (an
+ * update), or the bundled files. Back closes it; core tries again later on its own.
+ */
+@Composable
+fun GeoUpdateFailed(f: GeoFailure, onRetry: () -> Unit, onKeep: () -> Unit, onDefault: () -> Unit, onDismiss: () -> Unit) {
+    val c = Foxy.colors
+    val s = LocalStrings.current
+    val locale = android.icu.util.ULocale(if (s.locale == "fa") "fa@calendar=persian" else s.locale)
+    val date = f.since?.let { android.icu.text.DateFormat.getInstanceForSkeleton("dMMM", locale).format(java.util.Date(it * 1000)) }
+    // never downloaded: nothing to keep
+    val title = s.t(if (date == null) "ui-geo-first-title" else "ui-geo-update-title")
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().glass(c, LocalHaze.current, GlassLevel.Strong, RoundedCornerShape(22.dp))
+                .background(c.bg.copy(alpha = 0.9f), RoundedCornerShape(22.dp)).padding(20.dp).semantics { paneTitle = title },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FText(title, 18.sp, FontWeight.SemiBold, lineHeight = 23.sp)
+            val body = if (date == null) s.t("ui-geo-first-body", "provider" to f.provider, "file" to f.file, "why" to f.why)
+                else s.t("ui-geo-update-body", "provider" to f.provider, "file" to f.file, "why" to f.why, "date" to date)
+            FText(body, 13.sp, color = c.fg2, lineHeight = 19.sp)
+            BarButton(s.t("ui-geo-retry"), primary = true, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = onRetry)
+            if (date != null) Choice(s.t("ui-geo-keep", "date" to date), s.t("ui-geo-keep-hint"), onKeep)
+            Choice(s.t("ui-geo-default"), s.t("ui-geo-default-hint"), onDefault)
+        }
+    }
+}

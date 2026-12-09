@@ -1,0 +1,12 @@
+[package]
+name = "globe-gen"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Writes app/src/main/assets/globe.bin: the main screen globe's dots"
+
+[workspace]
+
+[dependencies]
+country-boundaries = "1.2.0"
