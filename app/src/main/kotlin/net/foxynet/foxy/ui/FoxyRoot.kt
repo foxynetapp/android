@@ -112,6 +112,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
         override fun openPalette() { sheet = "palette" }
         override fun openLog() { sheet = "log" }
         override fun checkIp() = store.checkIp()
+        override fun testPing() = store.testLatency(listOfNotNull(state.selected))
         override fun dns() = store.dns()
         override fun lanIp() = store.lanIp()
         override fun speedTest() = net.foxynet.foxy.app.SpeedTest(app.core)

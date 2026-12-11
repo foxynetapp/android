@@ -148,6 +148,8 @@ interface MainActions {
     fun openPalette()
     fun openLog()
     fun checkIp()
+    /** Re-tests the selected server's latency (the ping tile's refresh). */
+    fun testPing()
     fun dns(): String?
     fun lanIp(): String?
     fun speedTest(): net.foxynet.foxy.app.SpeedTest
@@ -452,7 +454,7 @@ private fun CardSheet(st: MainState, state: AppState, s: Strings, actions: MainA
             Box(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 176.dp)) {
                 if (st == MainState.Error) ErrorBox(state, s, actions, toProblem)
                 else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (st != MainState.Empty) Stats(st, state, s)
+                    if (st != MainState.Empty) Stats(st, state, s, actions)
                     if (st == MainState.On && state.lanPorts.isNotEmpty()) LanProxy(state, s, actions)
                     Addresses(state, s, actions)
                 }
@@ -610,21 +612,26 @@ private fun FirstServerCard(s: Strings, actions: MainActions) {
 }
 
 @Composable
-private fun Stats(st: MainState, state: AppState, s: Strings) {
+private fun Stats(st: MainState, state: AppState, s: Strings, actions: MainActions) {
     val c = Foxy.colors
     val dash = "—"
+    val testing = state.selected?.id in state.testing
     val ping = state.selected?.let { state.latency[it.id]?.ms }?.toString() ?: dash
     val rates = if (st == MainState.On) liveRates() else null
     fun mbps(bps: Double?) = bps?.let { "%.1f".format(it * 8 / 1e6) } ?: dash
     val tiles = listOf(Triple("ui-stat-up", mbps(rates?.first), "ui-unit-mbps"), Triple("ui-stat-ping", ping, "ui-unit-ms"), Triple("ui-stat-down", mbps(rates?.second), "ui-unit-mbps"))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((label, value, unit) in tiles) {
-            GlassBox(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val isPing = label == "ui-stat-ping"
+            GlassBox(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }.padding(horizontal = 8.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     FText(s.t(label), 10.sp, FontWeight.SemiBold, color = c.muted, letterSpacing = 0.6.sp)
                     FText(s.num(value), 19.sp, FontWeight.SemiBold, tabular = true)
-                    FText(s.t(unit), 10.sp, color = c.muted)
+                    FText(s.t(if (isPing && testing) "ui-lat-testing" else unit), 10.sp, color = c.muted)
                 }
+                if (isPing && state.selected != null)
+                    RoundButton(Icon.Refresh, s.t("ui-test-latency"), 32.dp, Modifier.align(Alignment.TopEnd).alpha(if (testing) 0.4f else 1f),
+                        tint = c.muted, iconSize = 14.dp, enabled = !testing) { actions.testPing() }
             }
         }
     }
