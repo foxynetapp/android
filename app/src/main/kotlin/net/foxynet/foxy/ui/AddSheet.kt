@@ -108,6 +108,7 @@ fun AddSheet(
     var geoGroup by rememberSaveable { mutableStateOf<Long?>(null) }
     var geoUrls by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val geoState by importer.geo.collectAsState()
+    val processing by importer.processing.collectAsState()
     val assets = java.io.File(ctx.filesDir, "assets")
     val cache = ctx.cacheDir
     // a previewed subscription's geo files download right away; closing the sheet without Add throws them away
@@ -122,8 +123,8 @@ fun AddSheet(
             importer.geoSheetOpen.value = false
         }
     }
-    LaunchedEffect(geoState, geoUrls) {
-        if (geoUrls.isNotEmpty() && geoUrls.all { geoState[it] == net.foxynet.foxy.app.GeoDl.Done }) geoGroup?.let(onAdded)
+    LaunchedEffect(geoState, geoUrls, processing) {
+        if (geoUrls.isNotEmpty() && geoUrls.all { geoState[it] == net.foxynet.foxy.app.GeoDl.Done } && processing == null) geoGroup?.let(onAdded)
     }
     // a login, or a login link pasted anywhere, lands on the login step
     LaunchedEffect(loginState) {
@@ -185,7 +186,7 @@ fun AddSheet(
                 // a bare provider address reads as nothing else: offer to log in there
                 val host = text.trim().takeIf { preview is Preview.NotRecognised && step == AddStep.Paste && Usub.looksLikeHost(it) }
                 PreviewBody(preview, subName, { subName = it }, interval, { interval = it },
-                    host?.let { h -> { loginAddress = h; text = ""; login.reset(); step = AddStep.Login } }, reason, geoUrls, geoState, geoGroup != null)
+                    host?.let { h -> { loginAddress = h; text = ""; login.reset(); step = AddStep.Login } }, reason, geoUrls, geoState, geoGroup != null, processing)
             }
         }
         val count = when (val p = preview) { is Preview.Servers -> p.servers.size; is Preview.Subscription -> p.servers.size; else -> 0 }
@@ -195,7 +196,7 @@ fun AddSheet(
                 if (failedUrls.isEmpty()) BarButton(s.t("ui-geo-getting"), primary = true, enabled = false, modifier = Modifier.weight(1f)) {}
                 else {
                     BarButton(s.t("ui-geo-use-default"), primary = false, modifier = Modifier.weight(1f)) {
-                        scope.launch { withContext(Dispatchers.IO) { runCatching { importer.useDefaultGeo(failedUrls) }.logged("import", "use default geo") } }
+                        scope.launch { withContext(Dispatchers.IO) { runCatching { importer.useDefaultGeo(failedUrls, assets) }.logged("import", "use default geo") } }
                     }
                     BarButton(s.t("ui-geo-retry"), primary = true, modifier = Modifier.weight(1f)) { importer.downloadGeo(failedUrls, assets) }
                 }
@@ -217,11 +218,12 @@ fun AddSheet(
                     if (pasteFirst) { text = clipboard(ctx); return@BarButton }
                     busy = true
                     scope.launch {
-                        val r = runCatching { withContext(Dispatchers.IO) { importer.add(text, subName, interval) } }.logged("import", "add")
+                        // without geo files to wait for, the rule sets are converted here (bundled files), before the sheet closes
+                        val r = runCatching { withContext(Dispatchers.IO) { importer.add(text, subName, interval).also { if (geoUrls.isEmpty()) importer.convertSrs(it, assets) } } }.logged("import", "add")
                         busy = false
                         r.onSuccess { id ->
                             if (geoUrls.isEmpty()) onAdded(id)
-                            else { geoGroup = id; importer.commitGeo(geoUrls, cache, assets) }
+                            else { geoGroup = id; importer.commitGeo(id, geoUrls, cache, assets) }
                         }.onFailure { failed = true }
                     }
                 }
@@ -314,6 +316,7 @@ private fun PasteBox(text: String, onText: (String) -> Unit, detecting: Boolean,
 private fun PreviewBody(
     preview: Preview, subName: String, onName: (String) -> Unit, interval: Int?, onInterval: (Int?) -> Unit, onLogin: (() -> Unit)? = null,
     reason: String? = null, geoUrls: List<String> = emptyList(), geoState: Map<String, net.foxynet.foxy.app.GeoDl> = emptyMap(), added: Boolean = false,
+    processing: Pair<Int, Int>? = null,
 ) {
     val c = Foxy.colors
     val s = LocalStrings.current
@@ -356,7 +359,7 @@ private fun PreviewBody(
                     Chip(label, interval == h) { onInterval(h) }
                 }
             }
-            if (geoUrls.isNotEmpty()) GeoDownloads(geoUrls, geoState, added)
+            if (geoUrls.isNotEmpty()) GeoDownloads(geoUrls, geoState, added, processing)
         }
         is Preview.Servers -> {
             Column(Modifier.padding(top = 14.dp).fillMaxWidth().flat(c, RoundedCornerShape(16.dp))) {
@@ -379,7 +382,7 @@ private fun PreviewBody(
 
 /** The subscription card's provider routing files. */
 @Composable
-private fun GeoDownloads(urls: List<String>, state: Map<String, net.foxynet.foxy.app.GeoDl>, added: Boolean) {
+private fun GeoDownloads(urls: List<String>, state: Map<String, net.foxynet.foxy.app.GeoDl>, added: Boolean, processing: Pair<Int, Int>?) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val mb = { b: Long -> s.num("%.1f".format(b / 1048576.0)) }
@@ -402,25 +405,43 @@ private fun GeoDownloads(urls: List<String>, state: Map<String, net.foxynet.foxy
             is net.foxynet.foxy.app.GeoDl.Running -> if (st.total > 0) s.t("ui-geo-mb", "done" to mb(st.read), "total" to mb(st.total)) + " · " + s.num("${(fraction!! * 100).toInt()}") + "%"
                 else s.t("ui-geo-mb", "done" to mb(st.read), "total" to "?")
         }
-        Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
-                    FText(file, 12.sp, color = c.fg, mono = true, maxLines = 1)
-                }
-                Box(Modifier.weight(1f))
-                FText(if (st is net.foxynet.foxy.app.GeoDl.Failed) "" else label, 11.sp, color = c.muted, tabular = true)
-            }
-            val bar = if (st is net.foxynet.foxy.app.GeoDl.Failed) c.err else FoxyColors.ConnectedBorder
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.fieldBorder)) {
-                // no length from the server: an empty track with the MB count beside it
-                Box(Modifier.fillMaxWidth(fraction ?: 0f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(bar))
-            }
+        GeoBar(file, mono = true, if (st is net.foxynet.foxy.app.GeoDl.Failed) "" else label, fraction ?: 0f,
+            if (st is net.foxynet.foxy.app.GeoDl.Failed) c.err else FoxyColors.ConnectedBorder)
+    }
+    // the rule sets converted from the files once they are in (after Add)
+    if (added) {
+        val p = processing
+        val label = when {
+            p == null -> s.t("ui-geo-done")
+            p.second < 0 -> s.t("ui-geo-waiting")
+            else -> s.num("${p.first}/${p.second}")
         }
+        val fraction = when { p == null -> 1f; p.second <= 0 -> 0f; else -> p.first.toFloat() / p.second }
+        GeoBar(s.t("ui-geo-processing"), mono = false, label, fraction, FoxyColors.ConnectedBorder)
     }
     failure?.let { (file, why) ->
         FText(s.t("ui-geo-failed", "file" to file, "why" to why), 12.sp, color = c.err, lineHeight = 17.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
         if (added) FText(s.t("ui-geo-default-note"), 12.sp, color = c.muted, lineHeight = 17.sp)
     } ?: run { if (added) FText(s.t("ui-geo-close-note"), 12.sp, color = c.muted, lineHeight = 17.sp) }
+}
+
+/** One row of the subscription card's routing files: a title, a label and a progress bar. */
+@Composable
+private fun GeoBar(title: String, mono: Boolean, label: String, fraction: Float, bar: androidx.compose.ui.graphics.Color) {
+    val c = Foxy.colors
+    Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (mono) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                FText(title, 12.sp, color = c.fg, mono = true, maxLines = 1)
+            } else FText(title, 12.sp, color = c.fg, maxLines = 1)
+            Box(Modifier.weight(1f))
+            FText(label, 11.sp, color = c.muted, tabular = true)
+        }
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.fieldBorder)) {
+            // no length from the server: an empty track with the MB count beside it
+            Box(Modifier.fillMaxWidth(fraction).height(4.dp).clip(RoundedCornerShape(2.dp)).background(bar))
+        }
+    }
 }
 
 @Composable

@@ -116,6 +116,8 @@ class AppStore(private val app: FoxyApp) {
     private val tester by lazy { LatencyTester(app, core) { latencyUrl() } }
 
     init {
+        // the bundled geo set, registered once per install: rule sets are converted from it at import, not at connect
+        io.launch { runCatching { net.foxynet.foxy.vpn.Geo.ensure(app, core, assetDir) }.logged("assets", "bundled geo") }
         // the saved language; none yet means first launch, which asks (the system's meanwhile)
         io.launch {
             val lang = runCatching { json.parseToJsonElement(core.settings()).jsonObject["language"]?.jsonPrimitive?.contentOrNull }.getOrNull().orEmpty()
@@ -231,7 +233,8 @@ class AppStore(private val app: FoxyApp) {
 
     /** Fetches a provider geo file; a failure reaches the dialog through [watchGeo]. */
     private fun updateGeo(url: String, etag: String?) {
-        runCatching { importer.fetchAsset(url, etag, assetDir) }.logged("assets", url)
+        // an updated file's rule sets are converted now, not at the next connect
+        runCatching { importer.fetchAsset(url, etag, assetDir) }.logged("assets", url).onSuccess { importer.convertSrs(null, assetDir) }
     }
 
     /**
@@ -259,7 +262,7 @@ class AppStore(private val app: FoxyApp) {
     /** The GeoUpdateFailed dialog's choices. */
     fun geoRetry() = geoChoice { updateGeo(it, null) }
     fun geoKeep() = geoChoice { core.keepGeo(it, System.currentTimeMillis() / 1000) }
-    fun geoDefault() = geoChoice { core.useDefaultGeo(it) }
+    fun geoDefault() = geoChoice { core.useDefaultGeo(it); importer.convertSrs(null, assetDir) }
     fun geoDismiss() { _state.value = _state.value.copy(geoFailed = null) }
     private fun geoChoice(f: (String) -> Unit) {
         val g = _state.value.geoFailed ?: return

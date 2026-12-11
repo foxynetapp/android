@@ -43,6 +43,9 @@ sealed interface Preview {
 /** A fetched HTTP response (what core reads back). */
 private const val TAG = "import"
 
+/** [Importer.processing] before the conversion starts. */
+val WAITING = 0 to -1
+
 class Fetched(val status: Int, val headers: List<Pair<String, String>>, val body: ByteArray) {
     val headersJson: String get() = buildJsonArray { headers.forEach { (k, v) -> add(buildJsonArray { add(k); add(v) }) } }.toString()
 }
@@ -155,7 +158,26 @@ class Importer(private val core: FoxyCore) {
     /** Downloads [urls] one after another in the background (closing the sheet doesn't stop it). */
     fun downloadGeo(urls: List<String>, dir: File) {
         geo.update { m -> m + urls.filter { m[it] !is GeoDl.Running }.associateWith { GeoDl.Waiting } }
-        bg.launch { for (u in urls) runCatching { fetchAsset(u, null, dir) }.logged(TAG, "geo $u") }
+        processing.value = WAITING
+        bg.launch { for (u in urls) runCatching { fetchAsset(u, null, dir) }.logged(TAG, "geo $u"); convertSrs(null, dir) }
+    }
+
+    /**
+     * Converting the `.srs` rule sets after geo files arrived (the Add sheet's "Processing…" bar): (done, total),
+     * [WAITING] before it starts; null when idle. The sheet closes only once it is idle again.
+     */
+    val processing = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
+    private val srsLock = Any()
+
+    /** Converts the rule sets [group]'s routing (every group when null) needs, then marks [processing] idle. */
+    fun convertSrs(group: Long?, dir: File) = synchronized(srsLock) {
+        try {
+            net.foxynet.foxy.vpn.Geo.convert(core, dir, group) { done, total -> processing.value = done to total }
+        } catch (e: Exception) {
+            Log.w(TAG, "rule sets: $e") // made at connect instead
+        } finally {
+            processing.value = null
+        }
     }
 
     /**
@@ -189,8 +211,9 @@ class Importer(private val core: FoxyCore) {
         return todo
     }
 
-    /** After Add: core checks and registers each prefetched file (waiting for one still downloading). */
-    fun commitGeo(urls: List<String>, cache: File, dir: File) {
+    /** After Add: core checks and registers each prefetched file (waiting for one still downloading), then converts the rule sets [group] needs. */
+    fun commitGeo(group: Long, urls: List<String>, cache: File, dir: File) {
+        processing.value = WAITING // before any file shows Done: the sheet waits for the conversion too
         bg.launch {
             for (u in urls) {
                 prefetch[u]?.join() // before removing it: a removed prefetch counts as cancelled
@@ -212,6 +235,7 @@ class Importer(private val core: FoxyCore) {
                 f.delete()
             }
             net.foxynet.foxy.vpn.Geo.prune(core, dir)
+            convertSrs(group, dir)
         }
     }
 
@@ -234,9 +258,11 @@ class Importer(private val core: FoxyCore) {
     fun pendingGeo(group: Long): List<String> = core.pendingGeo(group)
 
     /** "Use default files" for downloads that failed: Connect reads the bundled files until one works. */
-    fun useDefaultGeo(urls: List<String>) {
+    fun useDefaultGeo(urls: List<String>, dir: File) {
+        processing.value = WAITING
         urls.forEach(core::useDefaultGeo)
         geo.update { it + urls.associateWith { GeoDl.Done } }
+        convertSrs(null, dir) // the bundled file's rule sets
     }
 
     private fun fetchAssetLocked(url: String, etag: String?, dir: File) {

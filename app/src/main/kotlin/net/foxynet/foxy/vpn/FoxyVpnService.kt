@@ -195,6 +195,7 @@ class FoxyVpnService : VpnService() {
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(startId); guardTeardown(applicationContext); return@withLock
         }
         currentCoroutineContext().ensureActive() // cancelled while downloading: no session starts
+        // safety net only: rule sets are converted when geo files arrive (import, update); this makes what is still missing
         runCatching { Geo.prepare(this@FoxyVpnService, core, assetDir(), target) }.onFailure { Log.w(TAG, "geo: $it") }
         runCatching { Engines.setAssetDir(assetDir().path) }.logged(TAG, "engine asset dir")
         val plan = try {
