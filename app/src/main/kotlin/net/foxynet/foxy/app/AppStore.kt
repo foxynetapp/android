@@ -136,22 +136,24 @@ class AppStore(private val app: FoxyApp) {
         io.launch { FoxyVpnService.engine.collect { _state.value = _state.value.copy(engine = it) } }
         io.launch { FoxyVpnService.lanPorts.collect { _state.value = _state.value.copy(lanPorts = it) } }
         io.launch {
-            var last: Conn? = null
+            var last: Any? = null
             FoxyVpnService.events.collect { e ->
                 if (e == null) return@collect
                 _state.value = _state.value.copy(session = session(e))
                 // the widget follows the state, never the stats (battery)
                 val conn = _state.value.session.conn
-                if (last == null || conn::class != last!!::class) {
+                // the state's kind and its server: a switch goes Connected(A) → Connected(B) without another kind between
+                val key = conn::class to when (conn) { is Conn.Connected -> conn.server; is Conn.Connecting -> conn.server; else -> null }
+                if (key != last) {
                     // a looked-up public IP belongs to the path it was checked on: drop it when the state changes
                     if (last != null) { ipGen++; _state.value = _state.value.copy(ip = null, checkingIp = false) }
-                    last = conn
+                    last = key
                     net.foxynet.foxy.vpn.FoxyWidget.refresh(app)
                     // a new connection shows its own public IP without a tap, and the ping tile the
                     // real delay through it (L2TP and SSTP have no other way to it on Android)
                     if (conn is Conn.Connected) {
                         checkIp()
-                        _state.value.selected?.let { sel ->
+                        _state.value.servers.values.flatten().firstOrNull { it.id == conn.server }?.let { sel ->
                             _state.update { it.copy(testing = it.testing + sel.id) }
                             io.launch {
                                 val r = runCatching { tester.throughTunnel(sel) }.logged("latency", "server ${sel.id}").getOrNull()
