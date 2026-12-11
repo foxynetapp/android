@@ -49,6 +49,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import net.foxynet.foxy.R
 import net.foxynet.foxy.app.json
@@ -61,8 +63,11 @@ import uniffi.foxy.FoxyException
  * stay: the engines open them beside the TUN. */
 private val NOT_ON_ANDROID = setOf("/start_on_login", "/shortcuts", "/kill_switch_lan", "/kill_switch_at_boot")
 
-/** Choices Android can't run: no unprivileged ICMP ping socket yet. */
-private val CHOICES_NOT_ON_ANDROID = mapOf("/latency_method" to setOf("Icmp"))
+/**
+ * Choices Android can't run: no unprivileged ICMP ping socket yet; no system-wide proxy outside a VPN (Local proxy
+ * runs: the engine alone, its ports on this phone or the LAN, no VPN interface).
+ */
+private val CHOICES_NOT_ON_ANDROID = mapOf("/latency_method" to setOf("Icmp"), "/traffic_mode" to setOf("SystemProxy"))
 
 /**
  * Settings: core's settings form with a search box; every change is saved at once
@@ -78,6 +83,8 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
     var issues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var query by remember { mutableStateOf(initialQuery) }
     val pages = remember { mutableStateListOf<JsonObject>() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val lanAddr = remember { net.foxynet.foxy.app.lanIp(ctx) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             form = json.parseToJsonElement(core.settingsForm()).jsonObject["sections"]!!.jsonArray
@@ -121,7 +128,7 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
                 // through the doc too, so this sheet's next save keeps the choice
                 Language(s) { doc = JsonObject((doc as? JsonObject).orEmpty() + ("language" to JsonPrimitive(it))); onLanguage(it) }
             }
-            val shown = withoutShellDrawn(if (pages.isEmpty()) filter(f, query.trim(), s) else pageSections(pages.last()))
+            val shown = lanHint(withoutShellDrawn(if (pages.isEmpty()) filter(f, query.trim(), s) else pageSections(pages.last())), doc, s, lanAddr)
             if (shown.isEmpty()) FText(s.t("ui-set-no-match", "a" to s.t("ui-set-l3-ip"), "b" to s.t("ui-set-sing-box")), 13.sp, color = c.muted, modifier = Modifier.padding(top = 14.dp))
             FormSections(shown, doc, issues, host, { doc = it }, { pages.add(it) })
             if (pages.isEmpty() && query.isBlank()) AndroidRows(openPerApp, openNotices)
@@ -158,6 +165,23 @@ private fun withoutShellDrawn(sections: JsonArray): JsonArray = JsonArray(sectio
         }
     })))
 })
+
+/** With LAN connections on, Allow LAN's hint says where other devices reach the ports (core's `-on` string). */
+private fun lanHint(sections: JsonArray, doc: JsonElement, s: Strings, ip: String?): JsonArray {
+    val d = doc as? JsonObject ?: return sections
+    if (d["allow_lan"]?.jsonPrimitive?.booleanOrNull != true || ip == null) return sections
+    val mixed = d["port_mode"]?.jsonPrimitive?.contentOrNull != "Separate"
+    val addr = if (mixed) "$ip:${d["mixed_port"]?.jsonPrimitive?.content}" else "$ip:${d["socks_port"]?.jsonPrimitive?.content}, ${d["http_port"]?.jsonPrimitive?.content}"
+    val on = s.t("ui-set-allow-lan-on", "addr" to addr)
+    return JsonArray(sections.map { e ->
+        val sec = e.jsonObject
+        val fields = sec["fields"]?.jsonArray ?: return@map sec
+        JsonObject(sec + ("fields" to JsonArray(fields.map { f ->
+            // Strings.t gives back text it has no id for, so the hint can carry the sentence itself
+            if (f.jsonObject["key"]?.jsonPrimitive?.content == "/allow_lan") JsonObject(f.jsonObject + ("hint" to JsonPrimitive(on))) else f
+        })))
+    })
+}
 
 /** Search: sections whose label, field labels or choice labels match; pages search inside too. */
 private fun filter(sections: JsonArray, q: String, s: Strings): JsonArray {

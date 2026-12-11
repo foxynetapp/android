@@ -18,7 +18,7 @@ concurrency:
 
 env:
   # The foxy-core release this app is built against (github.com/foxynetapp/core).
-  CORE_REF: ${{ inputs.core_ref || 'v0.1.5-beta' }}
+  CORE_REF: ${{ inputs.core_ref || 'v0.1.6-beta' }}
   NDK_VERSION: 30.0.16248370
 
 jobs:

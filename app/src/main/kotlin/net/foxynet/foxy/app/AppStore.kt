@@ -222,16 +222,7 @@ class AppStore(private val app: FoxyApp) {
     }
 
     /** This device's IPv4 address on the local network (Wi-Fi or Ethernet), for LAN clients; no network request. */
-    fun lanIp(): String? {
-        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
-        // the VPN network reports its underlying Wi-Fi transport too, so it's skipped by NOT_VPN; cellular has no LAN
-        @Suppress("DEPRECATION")
-        val n = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.run {
-            hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                (hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
-        } == true } ?: return null
-        return cm.getLinkProperties(n)?.linkAddresses?.map { it.address }?.firstOrNull { it is java.net.Inet4Address }?.hostAddress
-    }
+    fun lanIp(): String? = lanIp(app)
 
     /**
      * Subscription refreshes that are due (core's `due`), run only at app start, when the app comes to the
@@ -518,4 +509,16 @@ class AppStore(private val app: FoxyApp) {
         val notices = (o["notices"] as? kotlinx.serialization.json.JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
         return Session(conn, o["up_bytes"]?.jsonPrimitive?.longOrNull ?: 0, o["down_bytes"]?.jsonPrimitive?.longOrNull ?: 0, notices)
     }
+}
+
+/** This phone's IPv4 address on Wi-Fi or Ethernet (what LAN clients dial), not the VPN's. */
+fun lanIp(ctx: android.content.Context): String? {
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+    // the VPN network reports its underlying Wi-Fi transport too, so it's skipped by NOT_VPN; cellular has no LAN
+    @Suppress("DEPRECATION")
+    val n = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.run {
+        hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+            (hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+    } == true } ?: return null
+    return cm.getLinkProperties(n)?.linkAddresses?.map { it.address }?.firstOrNull { it is java.net.Inet4Address }?.hostAddress
 }

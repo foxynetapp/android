@@ -35,6 +35,6 @@ class FoxyApp : Application() {
 
     companion object {
         /** `PlatformCaps`: what this shell implements. Each engine and feature is added when it lands (phase 2+). */
-        const val CAPS = """{"engines":["Xray","SingBox","WireGuardNt","AmneziaWg","SystemVpn"],"traffic_modes":["Tun"],"latency":[],"per_app_routing":false,"kill_switch":false}"""
+        const val CAPS = """{"engines":["Xray","SingBox","WireGuardNt","AmneziaWg","SystemVpn"],"traffic_modes":["Tun","LocalProxy"],"latency":[],"per_app_routing":false,"kill_switch":false}"""
     }
 }
