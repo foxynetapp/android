@@ -16,7 +16,7 @@ class FoxyApp : Application() {
     /** Opened lazily off the main thread (it does disk I/O). */
     val core: FoxyCore by lazy {
         FoxyCore.open(filesDir.path, CAPS, object : EventListener {
-            override fun onEvent(eventJson: String) { _events.tryEmit(eventJson) }
+            override fun onEvent(eventJson: String) { Log.d("core", "event $eventJson"); _events.tryEmit(eventJson) }
         })
     }
 
@@ -25,6 +25,8 @@ class FoxyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Log.start(this)
+        net.foxynet.foxy.engine.Engines.crashFile = Log.goCrashFile()?.path
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())

@@ -62,7 +62,8 @@ Tips:
 
 - **Always-on VPN**: Android Settings → Network → VPN → Foxy → Always-on. Foxy reconnects to the last server.
 - **Quick Settings tile** and **widget**: add them from the tile editor or the home-screen widget picker.
-- **Logs**: Settings → Logs. Credentials, keys and (optionally) server hosts are redacted in the viewer.
+- **Logs**: pull up "Have a problem?" on the main screen → View logs / Export logs. Every line the app writes,
+  across sessions; credentials, keys and server hosts are redacted in the viewer and the export.
 
 ## Build from source
 

@@ -34,6 +34,7 @@ digits and dates.
 app/src/main/kotlin/net/foxynet/foxy/
   FoxyApp.kt            owns the one FoxyCore of the process (UI and VpnService share it)
   MainActivity.kt       the single activity; deep links (usub://, foxy://receive, OAuth callback) and shared text
+  Log.kt                the app log: every line the process writes (see Storage)
   app/                  state and I/O around core
     AppStore.kt         screen state, commands, the due() scheduler, latency runs
     Importer.kt         the Add flow's I/O: subscription fetches, previews, logos, geo files
@@ -147,8 +148,14 @@ socket bound to the physical network.
 - `foxy.db` (core's SQLite) in the app's files directory: groups, servers, subscriptions, settings.
 - The engines' asset folder: content-addressed geo files and rule sets (`<sha256>.dat`, `<sha256>.srs`). Unused
   ones are pruned.
-- The engines' log (`engines.log`, one session at a time) in the app's files directory. The log viewer
-  redacts every line with core's `redact_log` before showing it.
+- The app log (`logs/foxy.log` and the previous `logs/foxy.log.1`, rotated at 4 MB each) in the app's files
+  directory, from process start and across sessions (a connect writes a `session start` line). It takes every
+  line the process writes: Kotlin through `Log`; the engines' (Go), core's (Rust) and native stdout/stderr through
+  a pipe on fds 1-2; the process's own logcat (strongSwan, the framework); latency probes at warning level
+  (sing-box lines tagged with their server); a Go crash (`logs/go-crash.txt`, read back at the next start), an
+  uncaught exception, and why earlier processes ended (ApplicationExitInfo). Each line:
+  `<UTC stamp> <LEVEL> [<source>] <text>`. The viewer and Export logs read both files and redact every line with
+  core's `redact_log`; nothing leaves the device unless the user exports it.
 - Android-only preferences (per-app routing, always-on state, glass budget, geo registration) in
   `SharedPreferences`.
 

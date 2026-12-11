@@ -2,6 +2,8 @@ package net.foxynet.foxy.app
 
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,6 +41,8 @@ sealed interface Preview {
 }
 
 /** A fetched HTTP response (what core reads back). */
+private const val TAG = "import"
+
 class Fetched(val status: Int, val headers: List<Pair<String, String>>, val body: ByteArray) {
     val headersJson: String get() = buildJsonArray { headers.forEach { (k, v) -> add(buildJsonArray { add(k); add(v) }) } }.toString()
 }
@@ -136,6 +140,7 @@ class Importer(private val core: FoxyCore) {
             fetchAssetLocked(url, etag, dir)
             geo.update { it + (url to GeoDl.Done) }
         } catch (e: Exception) {
+            Log.w(TAG, "geo $url: $e")
             geo.update { it + (url to GeoDl.Failed((e as? uniffi.foxy.FoxyException.Core)?.detail ?: e.message ?: e.javaClass.simpleName)) }
             throw e
         }
@@ -150,7 +155,7 @@ class Importer(private val core: FoxyCore) {
     /** Downloads [urls] one after another in the background (closing the sheet doesn't stop it). */
     fun downloadGeo(urls: List<String>, dir: File) {
         geo.update { m -> m + urls.filter { m[it] !is GeoDl.Running }.associateWith { GeoDl.Waiting } }
-        bg.launch { for (u in urls) runCatching { fetchAsset(u, null, dir) } }
+        bg.launch { for (u in urls) runCatching { fetchAsset(u, null, dir) }.logged(TAG, "geo $u") }
     }
 
     /**
@@ -177,7 +182,7 @@ class Importer(private val core: FoxyCore) {
                     prefetched[u] = r.status to r.headersJson
                 }.fold(
                     { if (prefetch.containsKey(u)) geo.update { it + (u to GeoDl.Fetched) } else f.delete() },
-                    { e -> if (prefetch.containsKey(u)) geo.update { it + (u to GeoDl.Failed(e.message ?: e.javaClass.simpleName)) } },
+                    { e -> Log.w(TAG, "geo prefetch $u: $e"); if (prefetch.containsKey(u)) geo.update { it + (u to GeoDl.Failed(e.message ?: e.javaClass.simpleName)) } },
                 )
             }
         }
@@ -203,7 +208,7 @@ class Importer(private val core: FoxyCore) {
                         }
                         geo.update { it + (u to GeoDl.Done) }
                     } else if (geo.value[u] !is GeoDl.Failed) fetchAsset(u, null, dir) // never prefetched
-                }.onFailure { e -> geo.update { it + (u to GeoDl.Failed((e as? uniffi.foxy.FoxyException.Core)?.detail ?: e.message ?: e.javaClass.simpleName)) } }
+                }.onFailure { e -> Log.w(TAG, "geo $u: $e"); geo.update { it + (u to GeoDl.Failed((e as? uniffi.foxy.FoxyException.Core)?.detail ?: e.message ?: e.javaClass.simpleName)) } }
                 f.delete()
             }
             net.foxynet.foxy.vpn.Geo.prune(core, dir)
@@ -270,7 +275,7 @@ class Importer(private val core: FoxyCore) {
             val group = rt["group"]!!.jsonPrimitive.long
             val now = System.currentTimeMillis() / 1000
             runCatching { run(rt["request"]!!.jsonObject) }.fold(
-                { r -> core.reportToken(group, r.status.toUShort(), r.headersJson, r.body, null, now) },
+                { r -> runCatching { core.reportToken(group, r.status.toUShort(), r.headersJson, r.body, null, now) }.logged(TAG, "token of group $group").getOrThrow() },
                 { e -> core.reportToken(group, 0u, "[]", ByteArray(0), e.message ?: "token request failed", now) },
             )
             val next = json.parseToJsonElement(core.refreshSubscription(group, now)).jsonObject
@@ -281,7 +286,7 @@ class Importer(private val core: FoxyCore) {
         val group = fs["group"]!!.jsonPrimitive.long
         val now = System.currentTimeMillis() / 1000
         runCatching { run(fs["request"]!!.jsonObject) }.fold(
-            { r -> core.reportSubscription(group, r.status.toUShort(), r.headersJson, r.body, null, now) },
+            { r -> runCatching { core.reportSubscription(group, r.status.toUShort(), r.headersJson, r.body, null, now) }.logged(TAG, "subscription of group $group").getOrThrow() },
             { e -> core.reportSubscription(group, 0u, "[]", ByteArray(0), e.message ?: "fetch failed", now) },
         )
         fetchLogos(group)
@@ -300,7 +305,7 @@ class Importer(private val core: FoxyCore) {
                 val kind = o["kind"]!!.jsonPrimitive.content
                 val now = System.currentTimeMillis() / 1000
                 runCatching { run(o["request"]!!.jsonObject) }.fold(
-                    { f -> runCatching { core.reportLogo(group, kind, f.status.toUShort(), f.headersJson, f.body, null, now) } },
+                    { f -> runCatching { core.reportLogo(group, kind, f.status.toUShort(), f.headersJson, f.body, null, now) }.logged(TAG, "logo of group $group") },
                     { e -> runCatching { core.reportLogo(group, kind, 0u, "[]", ByteArray(0), e.message ?: "fetch failed", now) } },
                 )
             }
@@ -335,6 +340,17 @@ class Importer(private val core: FoxyCore) {
 
     /** Runs core's `HttpRequest` (subscriptions, login, logout). */
     fun run(req: JsonObject, progress: ((read: Long, total: Long) -> Unit)? = null): Fetched {
+        val what = (req["method"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() } ?: "GET") + " " + req["url"]?.jsonPrimitive?.contentOrNull
+        val t = System.currentTimeMillis()
+        return try {
+            fetch(req, progress).also { Log.i(TAG, "$what: ${it.status}, ${it.body.size} bytes in ${System.currentTimeMillis() - t} ms") }
+        } catch (e: Exception) {
+            Log.w(TAG, "$what: failed after ${System.currentTimeMillis() - t} ms: $e")
+            throw e
+        }
+    }
+
+    private fun fetch(req: JsonObject, progress: ((read: Long, total: Long) -> Unit)?): Fetched {
         val c = URL(req["url"]!!.jsonPrimitive.content).openConnection() as HttpURLConnection
         val timeout = req["timeout_ms"]?.jsonPrimitive?.int ?: 15_000
         c.connectTimeout = timeout; c.readTimeout = timeout

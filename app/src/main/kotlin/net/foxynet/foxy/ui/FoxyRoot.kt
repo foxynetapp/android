@@ -3,6 +3,7 @@ package net.foxynet.foxy.ui
 import android.Manifest
 import android.app.Activity
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +30,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.foxynet.foxy.FoxyApp
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
+import uniffi.foxy.redactLog
 import net.foxynet.foxy.app.Conn
 import net.foxynet.foxy.ui.theme.FoxyColors
 import net.foxynet.foxy.ui.theme.FoxyTheme
@@ -60,6 +68,23 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
         if (r.resultCode == Activity.RESULT_OK) store.connectGranted(ctx)
     }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val scope = rememberCoroutineScope()
+    val logHosts = state.servers.values.flatten().map { it.host }.filter { it.isNotEmpty() }.distinct()
+    // Export logs: both log files, oldest first, every line redacted as the viewer shows it, to a file the user picks
+    val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    Log.i("log", "export")
+                    val text = Log.text()
+                    ctx.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { w ->
+                        text.lineSequence().filter { it.isNotEmpty() }.forEach { w.appendLine(redactLog(it, logHosts)) }
+                    }
+                }.logged("log", "export")
+            }
+            Toast.makeText(ctx, r.fold({ s.t("ui-sh-saved") }, { it.message.orEmpty() }), Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(shared.value) { shared.value?.let { addText = it; addStep = AddStep.Menu; sheet = "add"; shared.value = null } }
     val loginState by store.login.state.collectAsState()
     // the browser came back while the Add sheet was closed: show the login finishing
@@ -111,6 +136,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
         override fun openShare() { shareTarget = null; sheet = "share" }
         override fun openPalette() { sheet = "palette" }
         override fun openLog() { sheet = "log" }
+        override fun exportLog() = saveLog.launch("foxy-log-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".txt")
         override fun checkIp() = store.checkIp()
         override fun testPing() = store.testLatency(listOfNotNull(state.selected))
         override fun dns() = store.dns()
@@ -159,7 +185,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                                 onRefresh = { store.refreshNow(it) }) { store.reload(); sheet = "servers" }
                             "share" -> (shareTarget ?: state.selected)?.let { ShareSheet(app.core, it, onClose = { sheet = if (shareTarget != null) "servers" else null; shareTarget = null }) }
                             "groupshare" -> shareGroup?.let { g -> GroupShareSheet(app.core, g, state.servers[g.id]?.size ?: 0, onClose = { sheet = "servers"; shareGroup = null }) }
-                            "log" -> LogSheet(java.io.File(ctx.filesDir, "engines.log"), state.servers.values.flatten().map { it.host }.filter { it.isNotEmpty() }.distinct(), onClose = { sheet = null })
+                            "log" -> LogSheet(logHosts, onClose = { sheet = null })
                             "settings" -> SettingsSheet(app.core, onClose = { sheet = null }, onLanguage = { store.setLocale(it) }, onTheme = { theme = it }, openPerApp = { sheet = "perapp" }, openNotices = { sheet = "notices" }, initialQuery = settingsQuery, rootScroll = settingsScroll,
                                 onRunChanged = { store.reconnectIfConnected(ctx) })
                             "palette" -> PaletteSheet(state, s, actions, onClose = { sheet = null; settingsQuery = "" },

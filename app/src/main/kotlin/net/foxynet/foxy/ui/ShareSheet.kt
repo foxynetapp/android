@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -273,7 +274,7 @@ fun GroupShareSheet(core: FoxyCore, group: net.foxynet.foxy.app.Group, count: In
     var full by remember { mutableStateOf(false) }
     var sendTo by remember { mutableStateOf(false) }
     LaunchedEffect(group.id) {
-        withContext(Dispatchers.IO) { runCatching { core.shareGroup(group.id) } }.onSuccess { text = it }.onFailure { failed = it.message ?: "" }
+        withContext(Dispatchers.IO) { runCatching { core.shareGroup(group.id) }.logged("share", "group ${group.id}") }.onSuccess { text = it }.onFailure { failed = it.message ?: "" }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val t = text

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.foxynet.foxy.app.json
+import net.foxynet.foxy.logged
 import uniffi.foxy.FoxyCore
 import java.io.File
 
@@ -42,7 +43,7 @@ object Geo {
             // the .dat the plan uses (a provider's or the bundled one); core matches the .srs to it by sha256
             val sha = m["source"]?.jsonPrimitive?.contentOrNull ?: prefs.getString(kind, null) ?: continue
             val dat = dats.getOrPut(sha) { File(dir, "$sha.dat").takeIf { it.isFile }?.readBytes() ?: continue }
-            val srs = runCatching { core.registerSrs(dat, kind, m["tag"]!!.jsonPrimitive.content) }.getOrNull() ?: continue
+            val srs = runCatching { core.registerSrs(dat, kind, m["tag"]!!.jsonPrimitive.content) }.logged("geo", "rule set $kind").getOrNull() ?: continue
             File(dir, "${sha256(srs)}.srs").writeBytes(srs)
         }
     }

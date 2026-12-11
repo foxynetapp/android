@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,7 +93,7 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
         if (form == null) return@LaunchedEffect
         if (savedRun == null) { savedRun = runKey(doc); return@LaunchedEffect }
         delay(400) // typing settles
-        val r = withContext(Dispatchers.IO) { runCatching { core.saveSettings(doc.toString()) } }
+        val r = withContext(Dispatchers.IO) { runCatching { core.saveSettings(doc.toString()) }.logged("settings", "save") }
         if (r.isSuccess && runKey(doc) != savedRun) { savedRun = runKey(doc); onRunChanged() }
         issues = (r.exceptionOrNull() as? FoxyException.Invalid)?.let { e ->
             json.parseToJsonElement(e.issuesJson).jsonArray.associate { it.jsonObject["field"]!!.jsonPrimitive.content to it.jsonObject["message"]!!.jsonPrimitive.content }

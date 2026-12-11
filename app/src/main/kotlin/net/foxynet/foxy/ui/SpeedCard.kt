@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -192,7 +193,7 @@ internal fun SpeedSection(st: MainState, s: Strings, server: String?, actions: M
             }
             if (speed !is Speed.Running) return@launch
             r.onSuccess { speed = Speed.Done(it, via, System.currentTimeMillis()) }
-                .onFailure { if (it !is kotlinx.coroutines.CancellationException) speed = Speed.Failed(it.message) }
+                .logged("speed", "speed test").onFailure { if (it !is kotlinx.coroutines.CancellationException) speed = Speed.Failed(it.message) }
         }
     }
     fun cancel() { job?.cancel(); job = null; speed = Speed.Idle }

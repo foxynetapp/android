@@ -25,6 +25,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -126,18 +127,18 @@ func ifIndex(name string) int {
 	return int(ifr.Uint32())
 }
 
-// engine_log_to makes Xray and sing-box write their logs to path (append), not to the process's stdout and
-// stderr (which on Android also carry the system's own noise). Returns 0.
+// engine_crash_to: a fatal Go error (an unrecovered panic) is also written to path. Its stderr copy goes to the
+// app's log pipe, whose reader dies with the process before it reads it; the app reads path at its next start.
 //
-//export engine_log_to
-func engine_log_to(path *C.char) C.int {
-	logPath = C.GoString(path)
-	// cap: an always-on session never starts a new log otherwise
-	if st, err := os.Stat(logPath); err == nil && st.Size() > 4<<20 {
-		_ = os.Truncate(logPath, 0)
+//export engine_crash_to
+func engine_crash_to(path *C.char) {
+	if f, err := os.OpenFile(C.GoString(path), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		f.Close()
 	}
-	return 0
 }
+
+func tid() int { return unix.Gettid() }
 
 // fillStdio keeps fds 0-2 taken by /dev/null. sing-box's userspace endpoints (WireGuard, OpenVPN) close a zero
 // fd when they stop: fd 0 then went to the next VPN interface, which sing-tun reads as "no fd" (it opened
@@ -366,7 +367,7 @@ func engine_set_xray_tun_fd(fd C.int) {
 	os.Setenv("xray.tun.fd", fmt.Sprint(int(fd)))
 }
 
-// engine_dump_goroutines writes every goroutine's stack to stderr (the engine log): when a stopped engine's VPN
+// engine_dump_goroutines writes every goroutine's stack to stderr (the app's log): when a stopped engine's VPN
 // interface stays up, it shows which goroutine still holds the tun.
 //
 //export engine_dump_goroutines

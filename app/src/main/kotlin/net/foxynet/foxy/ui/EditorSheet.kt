@@ -1,5 +1,7 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
+import net.foxynet.foxy.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -170,7 +172,8 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, latencyUrl: () -> String, se
                     testing = true; status = null
                     scope.launch {
                         val r = withContext(Dispatchers.IO) {
-                            runCatching { core.probeDraft(d.protocol, docText!!).let { p -> Engines.measure(p.engine, p.config, latencyUrl()) } }
+                            runCatching { core.probeDraft(d.protocol, docText!!).let { p -> Engines.measure(p.engine, p.config, latencyUrl(), label = "editor test") } }
+                                .also { r -> Log.i("latency", "editor test (${d.protocol}): ${r.fold({ "$it ms" }, { "failed: $it" })}") }
                         }
                         testing = false
                         status = r.fold({ s.t("ui-ed-test-ok", "ms" to s.num(it.toString())) to false }, { e ->
@@ -185,7 +188,7 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, latencyUrl: () -> String, se
                 BarButton(s.t(if (d.id == null) "ui-ed-add" else "ui-ed-save"), primary = true) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) {
-                            runCatching { core.saveServer(d.id, d.group, name.orEmpty().trim().ifEmpty { protocolLabel(s, d.protocol) }, d.protocol, docText!!, d.country, d.overrides) }
+                            runCatching { core.saveServer(d.id, d.group, name.orEmpty().trim().ifEmpty { protocolLabel(s, d.protocol) }, d.protocol, docText!!, d.country, d.overrides) }.logged("editor", "save")
                         }
                         r.onSuccess { onSaved(it) }.onFailure { e ->
                             tried = true

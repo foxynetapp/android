@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -122,7 +123,7 @@ fun GroupSheet(
                 core.setGroupAuto(id, auto.toString())
             }
         }
-        r.fold({ onSaved() }, { error = it.message })
+        r.logged("groups", "save").fold({ onSaved() }, { error = it.message })
     }
 
     if (asking) DiscardDialog(name, onKeep = { asking = false }, onDiscard = { asking = false; onClose() })
@@ -184,7 +185,7 @@ fun GroupSheet(
         val assets = java.io.File(androidx.compose.ui.platform.LocalContext.current.filesDir, "assets")
         DeleteGroupDialog(name, servers, sub != null, onCancel = { deleting = false }) { keep ->
             scope.launch {
-                withContext(Dispatchers.IO) { runCatching { core.deleteGroup(id, keep); net.foxynet.foxy.vpn.Geo.prune(core, assets) } }.fold({ onSaved() }, { error = it.message; deleting = false })
+                withContext(Dispatchers.IO) { runCatching { core.deleteGroup(id, keep); net.foxynet.foxy.vpn.Geo.prune(core, assets) }.logged("groups", "delete") }.fold({ onSaved() }, { error = it.message; deleting = false })
             }
         }
     }

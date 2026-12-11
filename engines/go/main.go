@@ -8,12 +8,14 @@ package main
 import "C"
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,8 @@ import (
 	sjson "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	applog "github.com/xtls/xray-core/app/log"
+	xlog "github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	xcore "github.com/xtls/xray-core/core"
 	_ "github.com/xtls/xray-core/main/distro/all"
@@ -42,12 +46,14 @@ var (
 	mu      sync.Mutex
 	next    int64 = 1
 	running       = map[int64]instance{}
-	lastErr string
+	// by OS thread: an exported call runs on its caller's thread, which then asks engine_last_error, so parallel
+	// calls (latency probes) each read their own error
+	lastErr = map[int]string{}
 )
 
 func fail(err error) C.longlong {
 	mu.Lock()
-	lastErr = err.Error()
+	lastErr[tid()] = err.Error()
 	mu.Unlock()
 	return -1
 }
@@ -61,44 +67,101 @@ func keep(i instance) C.longlong {
 	return C.longlong(h)
 }
 
-// logPath, when set (Android: engine_log_to), is where both engines write their logs instead of stdout/stderr.
-var logPath string
-
-func startXray(data []byte) (*xcore.Instance, error) {
-	if logPath != "" {
-		var cfg map[string]any
-		if err := json.Unmarshal(data, &cfg); err == nil {
-			l, _ := cfg["log"].(map[string]any)
-			if l == nil {
-				l = map[string]any{}
-			}
-			l["error"] = logPath
-			// one access line per connection is a disk write each: only at info/debug (battery, privacy)
-			if lv, _ := l["loglevel"].(string); lv == "debug" || lv == "info" {
-				l["access"] = logPath
-			} else {
-				l["access"] = "none"
-			}
-			cfg["log"] = l
-			if b, err := json.Marshal(cfg); err == nil {
-				data = b
-			}
+// Both engines log to stdout/stderr, which the app reads into its log (Log.kt). A probe (latency test) comes from
+// core with its log off; it logs warnings and errors, so a failed test shows why.
+func startXray(data []byte, probe bool) (*xcore.Instance, error) {
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err == nil {
+		l, _ := cfg["log"].(map[string]any)
+		if l == nil {
+			l = map[string]any{}
+		}
+		if probe {
+			l["loglevel"] = "warning"
+		}
+		delete(l, "error")
+		// one access line per connection is a disk write each: only at info/debug (battery, privacy)
+		if lv, _ := l["loglevel"].(string); lv == "debug" || lv == "info" {
+			delete(l, "access")
+		} else {
+			l["access"] = "none"
+		}
+		cfg["log"] = l
+		if b, err := json.Marshal(cfg); err == nil {
+			data = b
 		}
 	}
 	return xcore.StartInstance("json", data)
 }
 
-func startSingBox(data []byte) (*box.Box, error) {
+// Xray probes running now (engine_measure), for restoreXrayLog.
+var xrayProbes = map[*xcore.Instance]bool{}
+
+// restoreXrayLog hands Xray's log to a running tunnel, else to a running probe: Xray has one process-wide log
+// handler, the last instance started takes it and a closed one drops every line, so a finished latency probe
+// silenced the tunnel's log and the other probes'. Limitation: Xray probe lines can't say which probe wrote them.
+func restoreXrayLog() {
+	mu.Lock()
+	defer mu.Unlock()
+	var live []*xcore.Instance
+	for _, i := range running {
+		if x, ok := i.(*xcore.Instance); ok {
+			live = append(live, x)
+		}
+	}
+	for x := range xrayProbes {
+		live = append(live, x)
+	}
+	for _, x := range live {
+		if h, ok := x.GetFeature((*applog.Instance)(nil)).(*applog.Instance); ok {
+			xlog.RegisterHandler(h)
+			return
+		}
+	}
+}
+
+// labelled is a path sing-box can log to (a pipe) whose lines reach stderr tagged with label: sing-box logs per
+// instance, so each of the parallel probes says whose line it is. done waits (<= 1 s) for the last line.
+func labelled(label string) (path string, done func(), err error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", nil, err
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		defer r.Close()
+		s := bufio.NewScanner(r)
+		s.Buffer(make([]byte, 64<<10), 1<<20)
+		for s.Scan() {
+			// the tag after the text: the app reads a line's level from its first words
+			fmt.Fprintf(os.Stderr, "%s [probe %s]\n", s.Text(), label)
+		}
+	}()
+	return fmt.Sprintf("/proc/self/fd/%d", w.Fd()), func() {
+		w.Close()
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+		}
+	}, nil
+}
+
+// startSingBox: probeLog, when set, is a probe's log path (labelled); its warnings and errors go there.
+func startSingBox(data []byte, probeLog string) (*box.Box, error) {
 	ctx := platformContext(include.Context(context.Background()))
 	opts, err := sjson.UnmarshalExtendedContext[option.Options](ctx, data)
 	if err != nil {
 		return nil, err
 	}
-	if logPath != "" {
-		if opts.Log == nil {
-			opts.Log = &option.LogOptions{}
-		}
-		opts.Log.Output = logPath
+	if opts.Log == nil {
+		opts.Log = &option.LogOptions{}
+	}
+	// with a platform interface sing-box discards an unset output
+	opts.Log.Output = "stderr"
+	opts.Log.DisableColor = true
+	if probeLog != "" {
+		opts.Log = &option.LogOptions{Level: "warn", Output: probeLog}
 	}
 	b, err := box.New(box.Options{Context: ctx, Options: opts})
 	if err != nil {
@@ -119,13 +182,13 @@ func engine_start(kind C.int, cfg *C.char, n C.int) C.longlong {
 	data := C.GoBytes(unsafe.Pointer(cfg), n)
 	switch kind {
 	case kindXray:
-		inst, err := startXray(data)
+		inst, err := startXray(data, false)
 		if err != nil {
 			return fail(err)
 		}
 		return keep(inst)
 	case kindSingBox:
-		b, err := startSingBox(data)
+		b, err := startSingBox(data, "")
 		if err != nil {
 			return fail(err)
 		}
@@ -155,21 +218,34 @@ func engine_stop(h C.longlong) C.int {
 // engine_measure starts an outbound-only instance (no inbounds, no listening ports), sends a warm-up HTTP
 // GET to url through it (Xray: its default outbound; sing-box: the outbound tagged "proxy") and up to two
 // more on the same connection, and returns the fastest follow-up in ms (pickDelay), or -1 (see
-// engine_last_error). timeoutMs bounds all requests together. The instance is closed before return.
+// engine_last_error). timeoutMs bounds all requests together. The instance is closed before return. label names
+// the server in the probe's log lines.
 //
 //export engine_measure
-func engine_measure(kind C.int, cfg *C.char, n C.int, url *C.char, timeoutMs C.int) C.longlong {
+func engine_measure(kind C.int, cfg *C.char, n C.int, url *C.char, timeoutMs C.int, label *C.char) C.longlong {
 	defer fillStdio()
 	data := C.GoBytes(unsafe.Pointer(cfg), n)
 	target := C.GoString(url)
 	var dial func(ctx context.Context, addr string) (net.Conn, error)
 	switch kind {
 	case kindXray:
-		inst, err := startXray(data)
+		inst, err := startXray(data, true)
+		if err == nil {
+			mu.Lock()
+			xrayProbes[inst] = true
+			mu.Unlock()
+		}
+		restoreXrayLog()
 		if err != nil {
 			return fail(err)
 		}
-		defer inst.Close()
+		defer func() {
+			mu.Lock()
+			delete(xrayProbes, inst)
+			mu.Unlock()
+			restoreXrayLog()
+			inst.Close()
+		}()
 		dial = func(ctx context.Context, addr string) (net.Conn, error) {
 			dest, err := xnet.ParseDestination("tcp:" + addr)
 			if err != nil {
@@ -178,7 +254,12 @@ func engine_measure(kind C.int, cfg *C.char, n C.int, url *C.char, timeoutMs C.i
 			return xcore.Dial(ctx, inst, dest)
 		}
 	case kindSingBox:
-		b, err := startSingBox(data)
+		path, logged, err := labelled(C.GoString(label))
+		if err != nil {
+			return fail(err)
+		}
+		defer logged()
+		b, err := startSingBox(data, path)
 		if err != nil {
 			return fail(err)
 		}
@@ -319,7 +400,9 @@ func engine_probe(h C.longlong, tag *C.char, url *C.char, timeoutMs C.int) C.lon
 func engine_last_error() *C.char {
 	mu.Lock()
 	defer mu.Unlock()
-	return C.CString(lastErr)
+	e := lastErr[tid()]
+	delete(lastErr, tid())
+	return C.CString(e)
 }
 
 //export engine_free

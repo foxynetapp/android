@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
 import net.foxynet.foxy.engine.Engines
 import uniffi.foxy.FoxyCore
 import java.net.Inet6Address
@@ -32,6 +34,8 @@ private val ICMP_ONLY = setOf("ikev2", "l2tp")
 /** How long a server gets before it reads "timeout"; quick failures are retried within it. */
 private const val BUDGET_MS = 5000L
 
+private const val TAG = "latency"
+
 /**
  * Latency tests, only on demand (the server sheet's test button, a connect): never periodic, so nothing runs
  * while the screen is off (battery). Real delay (an HTTP request through the server, via the engine with
@@ -47,21 +51,24 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
     private fun one(s: Server, method: String): Latency {
         val now = System.currentTimeMillis() / 1000
         val proto = s.protocol.lowercase()
+        val who = label(s)
         val probe = if (method == "TcpConnect" || proto in ICMP_ONLY) null
-            else runCatching { core.probeConfig(s.id) }.onFailure { android.util.Log.i("FoxyLatency", "${s.protocol}: no probe: ${it.message}") }.getOrNull()
+            else runCatching { core.probeConfig(s.id) }.onFailure { Log.i(TAG, "$who: no probe: ${it.message}") }.getOrNull()
         val (m, attempt) = when {
             proto in ICMP_ONLY -> "Icmp" to { left: Long -> icmp(s.host, left) }
             probe != null -> "RealDelay" to { left: Long ->
-                // the reason goes to logcat: a failed probe otherwise just reads "timeout"
-                runCatching { Engines.measure(probe.engine, probe.config, url(), left.toInt()) }
-                    .onFailure { android.util.Log.w("FoxyLatency", "${s.protocol}: ${it.message}") }.getOrNull()
+                // the reason goes to the log: a failed probe otherwise just reads "timeout"
+                runCatching { Engines.measure(probe.engine, probe.config, url(), left.toInt(), who) }
+                    .onFailure { Log.w(TAG, "$who: ${probe.engine} probe failed: ${it.message}") }.getOrNull()
             }
             // nothing listens on TCP there: a connect would always read "timeout" (shown as "n/a", not stored)
-            proto in UDP_ONLY -> return Latency(null, NOT_MEASURABLE)
+            proto in UDP_ONLY -> return Latency(null, NOT_MEASURABLE).also { Log.i(TAG, "$who: not measurable over TCP") }
             else -> "TcpConnect" to { left: Long -> tcp(s.host, s.port, left) }
         }
+        Log.i(TAG, "$who: $m")
         val r = Latency(withinBudget(attempt), m)
-        runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }
+        Log.i(TAG, "$who: $m ${r.ms?.let { "$it ms" } ?: "timeout"}")
+        runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }.logged(TAG, "report")
         return r
     }
 
@@ -83,9 +90,10 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
                 }
                 val warm = get()
                 listOfNotNull(runCatching { get() }.getOrNull(), runCatching { get() }.getOrNull()).minOrNull() ?: warm
-            }.onFailure { android.util.Log.w("FoxyLatency", "through the tunnel: ${it.message}") }.getOrNull()
+            }.onFailure { Log.w(TAG, "${label(s)}: through the tunnel: ${it.message}") }.getOrNull()
         }, "RealDelay")
-        runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }
+        Log.i(TAG, "${label(s)}: through the tunnel ${r.ms?.let { "$it ms" } ?: "timeout"}")
+        runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }.logged(TAG, "report")
         r
     }
 
@@ -111,7 +119,7 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
                 sock.connect(InetSocketAddress(addr, port), timeoutMs.toInt())
                 (System.nanoTime() - t) / 1_000_000
             }
-        }.getOrNull()
+        }.onFailure { Log.w(TAG, "tcp $host:$port: $it") }.getOrNull()
     }
 
     /** One echo over an unprivileged ping socket bound to the physical network; the kernel fills in id and checksum. */
@@ -138,8 +146,10 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
                 }
                 @Suppress("UNREACHABLE_CODE") null
             } finally { Os.close(fd) }
-        }.onFailure { android.util.Log.w("FoxyLatency", "icmp: ${it.message}") }.getOrNull()
+        }.onFailure { Log.w(TAG, "icmp $host: ${it.message}") }.getOrNull()
     }
+
+    private fun label(s: Server) = "server ${s.id} \"${s.name}\" (${s.protocol})"
 
     private fun physical(): Network? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)

@@ -2,6 +2,8 @@ package net.foxynet.foxy.app
 
 import android.content.Context
 import android.content.Intent
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -150,7 +152,7 @@ class AppStore(private val app: FoxyApp) {
                         _state.value.selected?.let { sel ->
                             _state.update { it.copy(testing = it.testing + sel.id) }
                             io.launch {
-                                val r = runCatching { tester.throughTunnel(sel) }.getOrNull()
+                                val r = runCatching { tester.throughTunnel(sel) }.logged("latency", "server ${sel.id}").getOrNull()
                                 _state.update { it.copy(latency = if (r != null) it.latency + (sel.id to r) else it.latency, testing = it.testing - sel.id) }
                             }
                         }
@@ -179,7 +181,8 @@ class AppStore(private val app: FoxyApp) {
                     // `key=value` lines; `ip=` is the address the request came from
                     try { inputStream.use { it.readBytes().decodeToString() }.lineSequence().firstOrNull { it.startsWith("ip=") }?.removePrefix("ip=")?.trim()?.takeIf { it.length <= 45 } } finally { disconnect() }
                 }
-            }.getOrNull()
+            }.logged("ip", "public IP lookup").getOrNull()
+            Log.i("ip", "public IP lookup: ${if (ip != null) "answered" else "no answer"}")
             if (gen == ipGen) _state.value = _state.value.copy(ip = ip, checkingIp = false)
         }
     }
@@ -211,7 +214,7 @@ class AppStore(private val app: FoxyApp) {
      */
     fun runDue() {
         io.launch {
-            val d = runCatching { json.parseToJsonElement(core.due(System.currentTimeMillis() / 1000)).jsonObject }.getOrNull() ?: return@launch
+            val d = runCatching { json.parseToJsonElement(core.due(System.currentTimeMillis() / 1000)).jsonObject }.logged("subscriptions", "due").getOrNull() ?: return@launch
             (d["specs"] as? kotlinx.serialization.json.JsonArray)?.forEach { spec ->
                 val o = spec as? JsonObject ?: return@forEach
                 // provider geo files: first download and weekly updates (core retries a failure later)
@@ -224,11 +227,11 @@ class AppStore(private val app: FoxyApp) {
 
     /** "Update now" for one subscription group. */
     fun refreshNow(group: Long): kotlinx.coroutines.Job =
-        io.launch { runCatching { importer.refresh(json.parseToJsonElement(core.refreshSubscription(group, System.currentTimeMillis() / 1000)).jsonObject) }; pruneAssets() }
+        io.launch { runCatching { importer.refresh(json.parseToJsonElement(core.refreshSubscription(group, System.currentTimeMillis() / 1000)).jsonObject) }.logged("subscriptions", "refresh group $group"); pruneAssets() }
 
     /** Fetches a provider geo file; a failure reaches the dialog through [watchGeo]. */
     private fun updateGeo(url: String, etag: String?) {
-        runCatching { importer.fetchAsset(url, etag, assetDir) }.onFailure { android.util.Log.w("FoxyAssets", "$url: $it") }
+        runCatching { importer.fetchAsset(url, etag, assetDir) }.logged("assets", url)
     }
 
     /**
@@ -261,11 +264,11 @@ class AppStore(private val app: FoxyApp) {
     private fun geoChoice(f: (String) -> Unit) {
         val g = _state.value.geoFailed ?: return
         _state.value = _state.value.copy(geoFailed = null)
-        io.launch { runCatching { f(g.url) }.onFailure { android.util.Log.w("FoxyAssets", "${g.url}: $it") } }
+        io.launch { runCatching { f(g.url) }.logged("assets", g.url) }
     }
 
     private val assetDir get() = java.io.File(app.filesDir, "assets")
-    private fun pruneAssets() { runCatching { net.foxynet.foxy.vpn.Geo.prune(core, assetDir) }.onFailure { android.util.Log.w("FoxyAssets", "prune: $it") } }
+    private fun pruneAssets() { runCatching { net.foxynet.foxy.vpn.Geo.prune(core, assetDir) }.logged("assets", "prune") }
 
     /** Core's `latency_method` setting (`TcpConnect`, `Icmp`, `RealDelay`). */
     fun latencyMethod(): String = runCatching { json.parseToJsonElement(core.settings()).jsonObject["latency_method"]?.jsonPrimitive?.contentOrNull }.getOrNull()
@@ -289,7 +292,7 @@ class AppStore(private val app: FoxyApp) {
         val m = method ?: latencyMethod()
         // each row shows its own result as it lands, not when the slowest of the batch is done
         for (s in servers.filter { it.id in ids }) io.launch {
-            val r = runCatching { tester.measure(s, m) }.getOrNull()
+            val r = runCatching { tester.measure(s, m) }.logged("latency", "server ${s.id}").getOrNull()
             _state.update { it.copy(latency = if (r != null) it.latency + (s.id to r) else it.latency, testing = it.testing - s.id) }
         }
     }
@@ -337,17 +340,17 @@ class AppStore(private val app: FoxyApp) {
 
     /** "Log out" (group menu): core forgets the tokens; its DELETE is sent once, best effort. No dialog. */
     fun logout(group: Long) = io.launch {
-        runCatching { (json.parseToJsonElement(core.logoutRequest(group)) as? JsonObject)?.let { runCatching { importer.run(it) } } }
+        runCatching { (json.parseToJsonElement(core.logoutRequest(group)) as? JsonObject)?.let { runCatching { importer.run(it) }.logged("usub", "logout request") } }.logged("usub", "logout")
         reload()
     }
 
     /** "Provider key changed" › Confirm new key. */
-    fun acceptNewKey(group: Long) = io.launch { runCatching { core.acceptNewKey(group, System.currentTimeMillis() / 1000) }; reload() }
+    fun acceptNewKey(group: Long) = io.launch { runCatching { core.acceptNewKey(group, System.currentTimeMillis() / 1000) }.logged("usub", "accept new key"); reload() }
 
     /** "Moved to host" › Undo. */
-    fun undoMove(group: Long) = io.launch { runCatching { core.undoMove(group, System.currentTimeMillis() / 1000) }; reload() }
+    fun undoMove(group: Long) = io.launch { runCatching { core.undoMove(group, System.currentTimeMillis() / 1000) }.logged("usub", "undo move"); reload() }
 
-    fun dismissAnnouncement(group: Long, id: String) = io.launch { runCatching { core.dismissAnnouncement(group, id) }; reload() }
+    fun dismissAnnouncement(group: Long, id: String) = io.launch { runCatching { core.dismissAnnouncement(group, id) }.logged("usub", "dismiss announcement"); reload() }
 
     fun select(server: Server) {
         _state.value = _state.value.copy(selected = server)

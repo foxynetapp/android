@@ -14,6 +14,8 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
 import uniffi.foxy.FoxyCore
 import uniffi.foxy.speedSummarise
 import java.net.HttpURLConnection
@@ -29,6 +31,8 @@ data class SpeedResult(val pingMs: Long?, val jitterMs: Long?, val downBps: Long
  * a running request cut at the budget and counted with its partial bytes. User-triggered only; the caller
  * cancels it when the screen goes away (battery). Through the tunnel when connected.
  */
+private const val TAG = "speed"
+
 class SpeedTest(private val core: FoxyCore) {
     /** Core's latency sample count and per-phase budget (ms), for the card's progress bar. */
     fun limits(): Pair<Int, Long> {
@@ -51,7 +55,7 @@ class SpeedTest(private val core: FoxyCore) {
         repeat(plan["latency_samples"]!!.jsonPrimitive.int) {
             currentCoroutineContext().ensureActive()
             val t = System.nanoTime()
-            if (runCatching { request(down(0), null, ua, timeout, Long.MAX_VALUE) }.isSuccess) rtt += (System.nanoTime() - t) / 1_000_000
+            if (runCatching { request(down(0), null, ua, timeout, Long.MAX_VALUE) }.logged(TAG, "ping").isSuccess) rtt += (System.nanoTime() - t) / 1_000_000
             progress(SpeedPhase.Ping, rtt.lastOrNull() ?: 0)
         }
         suspend fun ladder(phase: SpeedPhase, sizes: List<Long>, one: (Long, Long) -> Long): List<Pair<Long, Long>> {
@@ -63,7 +67,7 @@ class SpeedTest(private val core: FoxyCore) {
                 val left = budget - (System.currentTimeMillis() - start)
                 if (left <= 0) break
                 val t = System.currentTimeMillis()
-                val bytes = runCatching { one(sizes[i], start + budget) }.getOrDefault(0L)
+                val bytes = runCatching { one(sizes[i], start + budget) }.logged(TAG, "$phase ${sizes[i]} bytes").getOrDefault(0L)
                 val ms = System.currentTimeMillis() - t
                 if (bytes > 0) { out += bytes to ms; progress(phase, bytes * 1000 / ms.coerceAtLeast(1)) }
                 // step up while a request is quick; otherwise repeat this size until the phase budget runs out
@@ -78,6 +82,7 @@ class SpeedTest(private val core: FoxyCore) {
             request(target["up_url"]!!.jsonPrimitive.content, n, ua, timeout, deadline)
         }
         val r = summary(rtt, downs, ups)
+        Log.i(TAG, "result: $r")
         fun n(k: String) = r[k]?.jsonPrimitive?.longOrNull
         return SpeedResult(n("ping_ms"), n("jitter_ms"), n("down_bps"), n("up_bps"))
     }

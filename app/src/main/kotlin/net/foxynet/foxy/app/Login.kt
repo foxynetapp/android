@@ -1,6 +1,7 @@
 package net.foxynet.foxy.app
 
 import kotlinx.coroutines.CoroutineScope
+import net.foxynet.foxy.logged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +59,7 @@ class LoginFlow(private val core: FoxyCore, private val importer: Importer, priv
                 val r = importer.run(json.parseToJsonElement(core.loginRequest(input.trim(), again)).jsonObject)
                 val p = json.parseToJsonElement(core.loginMetadata(r.status.toUShort(), r.headersJson, r.body)).jsonObject
                 LoginUi.Confirm(p["host"]!!.jsonPrimitive.content, p["key_fingerprint"]?.jsonPrimitive?.contentOrNull)
-            }.getOrElse { LoginUi.Failed(reason(it)) }
+            }.logged("login", "start").getOrElse { LoginUi.Failed(reason(it)) }
         }
     }
 
@@ -70,7 +71,7 @@ class LoginFlow(private val core: FoxyCore, private val importer: Importer, priv
         val host = (_state.value as? LoginUi.Confirm)?.host ?: return null
         if (again == null) name = label.trim().ifEmpty { host }
         val random = ByteArray(64).also { SecureRandom().nextBytes(it) }
-        val url = runCatching { core.loginAuthorize(Usub.CLIENT_ID, Usub.REDIRECT, random, label.trim()) }
+        val url = runCatching { core.loginAuthorize(Usub.CLIENT_ID, Usub.REDIRECT, random, label.trim()) }.logged("login", "authorize")
             .getOrElse { _state.value = LoginUi.Failed(reason(it)); return null }
         _state.value = LoginUi.Waiting
         wait?.cancel()
@@ -83,7 +84,7 @@ class LoginFlow(private val core: FoxyCore, private val importer: Importer, priv
         if (_state.value != LoginUi.Waiting) return
         io.launch {
             // core drops a callback for another request (state, issuer) and keeps the login waiting for the right one
-            val tokenReq = runCatching { core.loginCallback(url) }.getOrElse { e ->
+            val tokenReq = runCatching { core.loginCallback(url) }.logged("login", "callback").getOrElse { e ->
                 // Limitation: core's reason says "ignored" for a mismatched callback; use a typed error if core adds one
                 if ("ignored" !in reason(e)) { wait?.cancel(); _state.value = LoginUi.Failed(reason(e)) }
                 return@launch
@@ -98,11 +99,11 @@ class LoginFlow(private val core: FoxyCore, private val importer: Importer, priv
                 // a failed first fetch still goes to core, which then arms the revocation of this new login
                 val first = runCatching { importer.run(firstReq) }.getOrElse { transport = it; Fetched(0, emptyList(), ByteArray(0)) }
                 val id = core.loginFinish(name, first.status.toUShort(), first.headersJson, first.body, System.currentTimeMillis() / 1000)
-                runCatching { importer.fetchLogos(id) }
+                runCatching { importer.fetchLogos(id) }.logged("login", "logos")
                 LoginUi.Done(id)
-            }.getOrElse { e ->
+            }.logged("login", "finish").getOrElse { e ->
                 // the provider counts a login whose first fetch failed: revoke it, once, best effort
-                runCatching { (json.parseToJsonElement(core.loginAbortRequest()) as? JsonObject)?.let { importer.run(it) } }
+                runCatching { (json.parseToJsonElement(core.loginAbortRequest()) as? JsonObject)?.let { importer.run(it) } }.logged("login", "abort")
                 LoginUi.Failed(reason(transport ?: e))
             }
         }

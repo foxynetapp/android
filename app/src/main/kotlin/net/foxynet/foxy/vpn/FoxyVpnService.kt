@@ -17,7 +17,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
+import net.foxynet.foxy.Log
+import net.foxynet.foxy.logged
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -171,8 +172,7 @@ class FoxyVpnService : VpnService() {
             Log.w(TAG, "nothing to connect to"); stopSelfResult(startId); guardTeardown(applicationContext); return@withLock
         }
         watchNetwork()
-        File(filesDir, "engines.log").delete() // one session's log at a time
-        Engines.logTo(File(filesDir, "engines.log").path)
+        Log.i(TAG, "---- session start: $target")
         session?.let { old ->
             runStep(old, old.stop(now()))
             Log.i(TAG, "switch: the previous session stopped; this app owns a VPN network: ${ownsVpn(this@FoxyVpnService)}; " +
@@ -196,7 +196,7 @@ class FoxyVpnService : VpnService() {
         }
         currentCoroutineContext().ensureActive() // cancelled while downloading: no session starts
         runCatching { Geo.prepare(this@FoxyVpnService, core, assetDir(), target) }.onFailure { Log.w(TAG, "geo: $it") }
-        runCatching { Engines.setAssetDir(assetDir().path) }
+        runCatching { Engines.setAssetDir(assetDir().path) }.logged(TAG, "engine asset dir")
         val plan = try {
             core.connectPlan(target)
         } catch (e: Exception) {
@@ -228,7 +228,7 @@ class FoxyVpnService : VpnService() {
      */
     private fun runStep(s: FoxySession, stepJson: String) {
         val step = Json.parseToJsonElement(stepJson).jsonObject
-        if (BuildConfig.DEBUG) Log.d(TAG, "step: " + step["effects"]!!.jsonArray.joinToString { e ->
+        Log.d(TAG, "step: " + step["effects"]!!.jsonArray.joinToString { e ->
             if (e is JsonObject) e.keys.first() + if (e.containsKey("Emit")) " " + e["Emit"]!!.jsonObject["state"] else "" else e.toString()
         } + " wake=" + step["next_wake"])
         val facts = mutableListOf<() -> String?>()
@@ -427,18 +427,16 @@ class FoxyVpnService : VpnService() {
                         // a stale attempt (the user switched while it negotiated) must never replace the current interface
                         openTun = IkeOpenTun { spec -> if (session !== s) -1 else if (front == null) openTunSpec(spec) else frontTunSpec(spec) },
                         status = IkeStatus { code, text ->
-                            Log.d(TAG, "ike: $code $text")
-                            appendLog("IKE: $text")
+                            Log.i("ike", "$code $text")
                             when (code) {
                                 1 -> if (!l2tp) fact { s.up(now()) } else scope.launch(Dispatchers.IO) {
                                     // IPsec is up: L2TP and PPP run in the engine library over its socketpair
                                     val h = try { opening(s) { Engines.l2tpStart(Ike.l2tpFd(), profileJson) } } catch (e: Exception) {
-                                        Log.e(TAG, "l2tp: ${e.message}")
-                                        appendLog("L2TP: ${e.message}")
+                                        Log.e("l2tp", "${e.message}")
                                         fact { s.failed(now(), "EngineStart", e.message ?: "") }; return@launch
                                     }
                                     val current = lock.withLock { if (session === s) { handles = listOf(h); true } else false }
-                                    if (!current) { runCatching { Engines.stop(h) }; return@launch }
+                                    if (!current) { runCatching { Engines.stop(h) }.logged(TAG, "engine stop"); return@launch }
                                     fact { s.up(now()) }
                                     Engines.pppWait(h)?.let { why -> fact { s.failed(now(), "TunnelLost", why) } }
                                 }
@@ -480,7 +478,7 @@ class FoxyVpnService : VpnService() {
                 return@launch
             }
             val current = lock.withLock { if (session === s) { handles = listOf(h); true } else false }
-            if (!current) { runCatching { Engines.stop(h) }; return@launch }
+            if (!current) { runCatching { Engines.stop(h) }.logged(TAG, "engine stop"); return@launch }
             fact { s.up(now()) }
             val why = Engines.pppWait(h) ?: return@launch
             Log.w(TAG, "system vpn ended: $why")
@@ -591,11 +589,6 @@ class FoxyVpnService : VpnService() {
         return bound
     }
 
-    /** Engine output into this session's log (the engines' own files are Go-side). */
-    private fun appendLog(text: String) {
-        runCatching { java.io.File(filesDir, "engines.log").appendText(text.trimEnd() + "\n") }
-    }
-
     /**
      * Runs one engine stop, waiting at most 3 s: a stop that hangs in native code must not hold the session lock
      * (the session would freeze showing its old state while the tunnel is gone). A stuck one is logged and left.
@@ -605,7 +598,7 @@ class FoxyVpnService : VpnService() {
         t.isDaemon = true
         t.start()
         t.join(3000)
-        if (t.isAlive) { Log.e(TAG, "$what stop is stuck; going on without it"); appendLog("$what didn't stop within 3 s") }
+        if (t.isAlive) { Log.e(TAG, "$what stop is stuck after 3 s; going on without it") }
     }
 
     /** A balancer health check (USUB §4.6) off the lock; the answer counts only for the engines it probed. */
@@ -615,7 +608,8 @@ class FoxyVpnService : VpnService() {
         val url = p["url"]!!.jsonPrimitive.content
         val timeout = p["timeout_ms"]?.jsonPrimitive?.intOrNull ?: 5000
         scope.launch(Dispatchers.IO) {
-            val ok = runCatching { check(url, timeout) }.getOrDefault(false)
+            val ok = runCatching { check(url, timeout) }.logged(TAG, "health check").getOrDefault(false)
+            Log.i(TAG, "health check $url: ${if (ok) "ok" else "failed"}")
             lock.withLock { if (session === s && handles === gen) runStep(s, s.probeResult(now(), ok)) }
         }
     }
@@ -663,7 +657,6 @@ class FoxyVpnService : VpnService() {
         Log.i(TAG, "stop: engines $stopped; tun fds left ${left.map { it.first }}; VPN interface still up: $up")
         if (up) {
             Engines.dumpGoroutines()
-            runCatching { File(filesDir, "engines.log").readLines().takeLast(400).forEach { Log.w(TAG, "engine log: $it") } }
         }
     }
 
@@ -678,17 +671,16 @@ class FoxyVpnService : VpnService() {
     private fun emit(eventJson: String) {
         if (Build.VERSION.SDK_INT >= 29) AlwaysOn.remember(this, isAlwaysOn, isLockdownEnabled)
         state.value = eventJson
-        runCatching { app.core.reportSession(eventJson) }
+        runCatching { app.core.reportSession(eventJson) }.logged(TAG, "report session")
         // the notification changes only with the state, never per event (battery; no live rates in it)
         val variant = Regex("\"state\":\\{?\"?(\\w+)").find(eventJson)?.groupValues?.get(1)
         // a session that ended in Error must not leave a "Connecting" notification behind (the status bar and the
         // app must always agree): the service goes; the app keeps showing the error from [state]
         if (variant == "Error") {
-            // the engines' own account of a failed attempt, for adb logcat (the in-app log has it too)
-            runCatching { File(filesDir, "engines.log").readLines().takeLast(80).forEach { Log.w(TAG, "engine log: $it") } }
+            Log.e(TAG, "state: $eventJson")
             shownState = null; endIfIdle(); return
         }
-        if (variant != shownState) { shownState = variant; goForeground(eventJson.contains("\"Connected\"")) }
+        if (variant != shownState) { Log.i(TAG, "state: $eventJson"); shownState = variant; goForeground(eventJson.contains("\"Connected\"")) }
     }
 
     /**
@@ -831,7 +823,7 @@ class FoxyVpnService : VpnService() {
      */
     private fun slotsJson(): String {
         val net = underlying
-        if (BuildConfig.DEBUG) Log.d(TAG, "slots: network=$net hosts=${hosts.size}")
+        Log.d(TAG, "slots: network=$net hosts=${hosts.size}")
         val pass = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val acct = Engines.Bridge(port, "foxy", pass).also { bridge = it }
@@ -855,7 +847,7 @@ class FoxyVpnService : VpnService() {
         const val ACTION_CONNECT = "net.foxynet.foxy.CONNECT"
         const val ACTION_DISCONNECT = "net.foxynet.foxy.DISCONNECT"
         const val EXTRA_TARGET = "target"
-        private const val TAG = "FoxyVpn"
+        private const val TAG = "vpn"
         private const val CHANNEL = "vpn"
         private const val NOTIF_ID = 1
 

@@ -7,8 +7,6 @@ import "C"
 
 import (
 	"fmt"
-	"log"
-	"os"
 	"sync"
 	"unsafe"
 
@@ -18,24 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// awgLogger writes AmneziaWG's log to the engines' log file (Android has no useful stdout).
-func awgLogger(level int) *device.Logger {
-	l := device.NewLogger(level, "amneziawg: ")
-	if logPath == "" {
-		return l
-	}
-	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return l
-	}
-	lg := log.New(f, "amneziawg: ", log.LstdFlags)
-	out := func(format string, args ...any) { lg.Printf(format, args...) }
-	if level >= device.LogLevelVerbose {
-		l.Verbosef = out
-	}
-	l.Errorf = out
-	return l
-}
+// awgLogger: AmneziaWG logs to stdout, which the app reads into its log.
+func awgLogger(level int) *device.Logger { return device.NewLogger(level, "amneziawg: ") }
 
 // engine_awg_start_fd runs AmneziaWG (or WireGuard) on the VpnService TUN fd (ownership passes here) with the
 // UAPI text uapi (foxy-ffi's wg_runner). Its UDP sockets are protected so they leave outside the tunnel.

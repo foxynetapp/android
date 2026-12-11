@@ -147,6 +147,7 @@ interface MainActions {
     fun openShare()
     fun openPalette()
     fun openLog()
+    fun exportLog()
     fun checkIp()
     /** Re-tests the selected server's latency (the ping tile's refresh). */
     fun testPing()
@@ -778,7 +779,7 @@ private fun ProblemSection(st: MainState, state: AppState, s: Strings, actions: 
         Spacer(Modifier.height(22.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassAction(Icon.Terminal, s.t("ui-logs-view"), Modifier.weight(1f)) { actions.openLog() }
-            GlassAction(Icon.Download, s.t("ui-logs-export"), Modifier.weight(1f)) { }
+            GlassAction(Icon.Download, s.t("ui-logs-export"), Modifier.weight(1f)) { actions.exportLog() }
         }
     }
 }

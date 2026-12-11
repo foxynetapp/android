@@ -4,6 +4,7 @@ import com.sun.jna.Callback
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import net.foxynet.foxy.Log
 
 /** `libfoxyengines.so` (engines/go): Xray-core, sing-box, amneziawg-go. */
 @Suppress("FunctionName")
@@ -14,13 +15,13 @@ internal interface EngineLib : Library {
     fun engine_free(p: Pointer)
     fun engine_set_host(protect: ProtectFn, openTun: OpenTunFn)
     fun engine_set_default_interface(name: String, mtu: Int, addrs: String)
-    fun engine_log_to(path: String): Int
+    fun engine_crash_to(path: String)
     fun engine_set_asset_dir(path: String)
     fun engine_set_xray_tun_fd(fd: Int)
     fun engine_l3_bridge_start(addrs: String, dns: String, mtu: Int, port: Int, user: String, pass: String): Long
     fun engine_l3_bridge_fd(handle: Long): Int
     fun engine_awg_bridge_start(uapi: ByteArray, n: Int, addrs: String, dns: String, mtu: Int, port: Int, user: String, pass: String): Long
-    fun engine_measure(kind: Int, cfg: ByteArray, n: Int, url: String, timeoutMs: Int): Long
+    fun engine_measure(kind: Int, cfg: ByteArray, n: Int, url: String, timeoutMs: Int, label: String): Long
     fun engine_probe(handle: Long, tag: String, url: String, timeoutMs: Int): Long
     fun engine_awg_handshaken(handle: Long): Int
     fun engine_awg_start_fd(fd: Int, uapi: ByteArray, n: Int): Long
@@ -44,7 +45,10 @@ object Engines {
     const val XRAY = 1
     const val SING_BOX = 2
 
-    private val lib: EngineLib by lazy { Native.load("foxyengines", EngineLib::class.java) }
+    /** Where a fatal Go error goes (Log.goCrashFile), set before the library loads: loading it at app start costs memory. */
+    @Volatile var crashFile: String? = null
+
+    private val lib: EngineLib by lazy { Native.load("foxyengines", EngineLib::class.java).also { l -> crashFile?.let { l.engine_crash_to(it) } } }
 
     // JNA callbacks must stay strongly reachable while Go may call them.
     private var host: Pair<ProtectFn, OpenTunFn>? = null
@@ -53,9 +57,6 @@ object Engines {
         host = protect to openTun
         lib.engine_set_host(protect, openTun)
     }
-
-    /** Engine logs (stdout/stderr of the process) go to [path]. */
-    fun logTo(path: String) = lib.engine_log_to(path) == 0
 
     /** Where Xray finds `<sha256>.dat` geo files (XRAY_LOCATION_ASSET). */
     fun setAssetDir(path: String) = lib.engine_set_asset_dir(path)
@@ -84,12 +85,13 @@ object Engines {
 
     /**
      * Real delay through an outbound-only engine config (`Probe` from core): the fastest of up to two follow-up
-     * GETs to [url] after a warm-up, in ms. Its sockets are protected, so it measures outside the tunnel.
+     * GETs to [url] after a warm-up, in ms. Its sockets are protected, so it measures outside the tunnel. [label]
+     * names the server in the engine's log lines (sing-box; Xray has one log for the whole process).
      */
-    fun measure(engine: String, config: String, url: String, timeoutMs: Int = 8000): Long {
+    fun measure(engine: String, config: String, url: String, timeoutMs: Int = 8000, label: String = "probe"): Long {
         val kind = if (engine == "SingBox") SING_BOX else XRAY
         val bytes = config.toByteArray()
-        val ms = lib.engine_measure(kind, bytes, bytes.size, url, timeoutMs)
+        val ms = lib.engine_measure(kind, bytes, bytes.size, url, timeoutMs, label)
         if (ms < 0) throw EngineException(lastError())
         return ms
     }
@@ -98,7 +100,8 @@ object Engines {
      * One GET to [url] through a running instance's exit (sing-box: the outbound or endpoint [tag]; Xray: its first
      * outbound): true when it answered. Tells a tunnel that carries traffic from one that only started.
      */
-    fun probe(handle: Long, tag: String, url: String, timeoutMs: Int = 4000): Boolean = lib.engine_probe(handle, tag, url, timeoutMs) > 0
+    fun probe(handle: Long, tag: String, url: String, timeoutMs: Int = 4000): Boolean =
+        lib.engine_probe(handle, tag, url, timeoutMs).let { if (it < 0) Log.w("engine", "probe through $tag: ${lastError()}"); it > 0 }
 
     /** Every WireGuard / AmneziaWG peer has completed a handshake. */
     fun awgHandshaken(handle: Long): Boolean = lib.engine_awg_handshaken(handle) == 1

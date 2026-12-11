@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.logged
 import android.content.ClipboardManager
 import android.content.Context
 import android.provider.OpenableColumns
@@ -138,7 +139,7 @@ fun AddSheet(
             return@LaunchedEffect
         }
         detecting = true
-        preview = runCatching { withContext(Dispatchers.IO) { importer.preview(text) } }.getOrElse { e ->
+        preview = runCatching { withContext(Dispatchers.IO) { importer.preview(text) } }.logged("import", "preview").getOrElse { e ->
             failed = true; reason = (e as? uniffi.foxy.FoxyException.Core)?.detail ?: e.message; Preview.NotRecognised
         }
         (preview as? Preview.Subscription)?.let { if (subName.isEmpty()) subName = it.title }
@@ -194,7 +195,7 @@ fun AddSheet(
                 if (failedUrls.isEmpty()) BarButton(s.t("ui-geo-getting"), primary = true, enabled = false, modifier = Modifier.weight(1f)) {}
                 else {
                     BarButton(s.t("ui-geo-use-default"), primary = false, modifier = Modifier.weight(1f)) {
-                        scope.launch { withContext(Dispatchers.IO) { runCatching { importer.useDefaultGeo(failedUrls) } } }
+                        scope.launch { withContext(Dispatchers.IO) { runCatching { importer.useDefaultGeo(failedUrls) }.logged("import", "use default geo") } }
                     }
                     BarButton(s.t("ui-geo-retry"), primary = true, modifier = Modifier.weight(1f)) { importer.downloadGeo(failedUrls, assets) }
                 }
@@ -216,7 +217,7 @@ fun AddSheet(
                     if (pasteFirst) { text = clipboard(ctx); return@BarButton }
                     busy = true
                     scope.launch {
-                        val r = runCatching { withContext(Dispatchers.IO) { importer.add(text, subName, interval) } }
+                        val r = runCatching { withContext(Dispatchers.IO) { importer.add(text, subName, interval) } }.logged("import", "add")
                         busy = false
                         r.onSuccess { id ->
                             if (geoUrls.isEmpty()) onAdded(id)
