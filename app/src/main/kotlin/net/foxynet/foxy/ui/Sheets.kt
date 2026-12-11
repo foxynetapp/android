@@ -294,8 +294,15 @@ fun ServerSheet(
             }
         }
         val list = rememberLazyListState()
-        // keyed rows would keep the old first row in view; a new filter or order starts at the top
-        LaunchedEffect(tab, proto, cc, sort, tag) { list.scrollToItem(0) }
+        // opening shows the selected server (two rows above it for context); keyed rows would keep the old first row
+        // in view, so a new filter or order starts at the top
+        var opened by remember { mutableStateOf(false) }
+        LaunchedEffect(tab, proto, cc, sort, tag) {
+            val i = rows.indexOfFirst { it.id == state.selected?.id }
+            val head = (if (state.usub[tab] != null) 1 else 0) + (if (tags.isNotEmpty()) 1 else 0)
+            list.scrollToItem(if (!opened && i >= 0) (head + i - 2).coerceAtLeast(0) else 0)
+            opened = true
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 12.dp), state = list) {
             state.usub[tab]?.let { v -> item(key = "usub") { SubscriptionNotices(tab, v, usub, loginBusy) } }
             if (tags.isNotEmpty()) item(key = "tags") {
