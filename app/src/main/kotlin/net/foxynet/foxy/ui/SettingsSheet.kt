@@ -68,7 +68,7 @@ private val CHOICES_NOT_ON_ANDROID = mapOf("/latency_method" to setOf("Icmp"))
  * (issues from core shown on the field). Language and theme apply immediately.
  */
 @Composable
-fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> Unit, onTheme: (String) -> Unit, openPerApp: () -> Unit, openNotices: () -> Unit, initialQuery: String = "", onRunChanged: () -> Unit = {}, reloadKey: Any? = null, rootScroll: ScrollState = rememberScrollState()) {
+fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> Unit, onTheme: (String) -> Unit, openPerApp: () -> Unit, openNotices: () -> Unit, initialQuery: String = "", onRunChanged: () -> Unit = {}, rootScroll: ScrollState = rememberScrollState()) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -88,12 +88,6 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
         listOf("l3_routing", "tun_core", "allow_lan", "port_mode", "mixed_port", "socks_port", "http_port", "proxy_user", "proxy_password").map { k -> it[k]?.toString() }
     }
     var savedRun by remember { mutableStateOf<List<String?>?>(null) }
-    // settings saved elsewhere (the L3 routing question) replace this copy, or its next save would undo them
-    LaunchedEffect(reloadKey) {
-        if (reloadKey == null || form == null) return@LaunchedEffect
-        doc = withContext(Dispatchers.IO) { json.parseToJsonElement(core.settings()) }
-        savedRun = null
-    }
     LaunchedEffect(doc) {
         if (form == null) return@LaunchedEffect
         if (savedRun == null) { savedRun = runKey(doc); return@LaunchedEffect }

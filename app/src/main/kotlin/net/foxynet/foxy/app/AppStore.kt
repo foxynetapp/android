@@ -85,10 +85,6 @@ data class AppState(
     val engine: String? = null,
     /** No language saved yet (first launch): ask for one. */
     val askLanguage: Boolean = false,
-    /** Core asked the one-time L3 routing question (`Event::AskL3Routing`). */
-    val askL3: Boolean = false,
-    /** The answer just saved ("AllRules" / "IpOnly"), for the toast. */
-    val l3Saved: String? = null,
     /** USUB state per subscription group (login, notices, account, announcement). */
     val usub: Map<Long, UsubView> = emptyMap(),
     /** A provider geo file's update that failed while servers still use an older copy (the GeoUpdateFailed dialog). */
@@ -127,7 +123,8 @@ class AppStore(private val app: FoxyApp) {
         io.launch {
             app.events.collect { e ->
                 when {
-                    e == "\"AskL3Routing\"" -> _state.value = _state.value.copy(askL3 = true)
+                    // never asked: core's default (IP rules only) stands; All rules is in Settings
+                    e == "\"AskL3Routing\"" -> {}
                     !e.startsWith("{\"Session\"") -> reload()
                 }
             }
@@ -389,21 +386,6 @@ class AppStore(private val app: FoxyApp) {
         val id = (conn as? Conn.Connected)?.server ?: (conn as? Conn.Connecting)?.server ?: return
         FoxyVpnService.connect(ctx, """{"Server":$id}""")
     }
-
-    /** The one-time L3 routing answer; closing the question means IP rules only (`allRules` false). */
-    fun answerL3(ctx: Context, allRules: Boolean) {
-        _state.value = _state.value.copy(askL3 = false)
-        io.launch {
-            val o = json.parseToJsonElement(core.settings()).jsonObject
-            val v = if (allRules) "AllRules" else "IpOnly"
-            val changed = o["l3_routing"]?.jsonPrimitive?.contentOrNull != v
-            core.saveSettings(JsonObject(o + mapOf("l3_routing" to JsonPrimitive(v), "l3_routing_asked" to JsonPrimitive(true))).toString())
-            if (changed) reconnectIfConnected(ctx)
-            _state.value = _state.value.copy(l3Saved = v)
-        }
-    }
-
-    fun l3SavedShown() { _state.value = _state.value.copy(l3Saved = null) }
 
     fun import(text: String, group: Long = Group.MY_SERVERS): String = core.importText(text, group)
 

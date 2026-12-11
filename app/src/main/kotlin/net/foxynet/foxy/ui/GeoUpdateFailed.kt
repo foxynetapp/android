@@ -1,6 +1,8 @@
 package net.foxynet.foxy.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -18,6 +21,7 @@ import net.foxynet.foxy.app.GeoFailure
 import net.foxynet.foxy.ui.theme.Foxy
 import net.foxynet.foxy.ui.theme.GlassLevel
 import net.foxynet.foxy.ui.theme.LocalHaze
+import net.foxynet.foxy.ui.theme.flat
 import net.foxynet.foxy.ui.theme.glass
 
 /**
@@ -46,5 +50,20 @@ fun GeoUpdateFailed(f: GeoFailure, onRetry: () -> Unit, onKeep: () -> Unit, onDe
             if (date != null) Choice(s.t("ui-geo-keep", "date" to date), s.t("ui-geo-keep-hint"), onKeep)
             Choice(s.t("ui-geo-default"), s.t("ui-geo-default-hint"), onDefault)
         }
+    }
+}
+
+/** One flat choice on a dialog's glass card: label, and a line under it. */
+@Composable
+internal fun Choice(label: String, sub: String, onClick: () -> Unit) {
+    val c = Foxy.colors
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).flat(c, shape).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        FText(label, 15.sp, FontWeight.SemiBold)
+        FText(sub, 12.sp, color = c.muted, lineHeight = 17.sp)
     }
 }

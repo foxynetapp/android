@@ -161,7 +161,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             "groupshare" -> shareGroup?.let { g -> GroupShareSheet(app.core, g, state.servers[g.id]?.size ?: 0, onClose = { sheet = "servers"; shareGroup = null }) }
                             "log" -> LogSheet(java.io.File(ctx.filesDir, "engines.log"), state.servers.values.flatten().map { it.host }.filter { it.isNotEmpty() }.distinct(), onClose = { sheet = null })
                             "settings" -> SettingsSheet(app.core, onClose = { sheet = null }, onLanguage = { store.setLocale(it) }, onTheme = { theme = it }, openPerApp = { sheet = "perapp" }, openNotices = { sheet = "notices" }, initialQuery = settingsQuery, rootScroll = settingsScroll,
-                                onRunChanged = { store.reconnectIfConnected(ctx) }, reloadKey = state.l3Saved)
+                                onRunChanged = { store.reconnectIfConnected(ctx) })
                             "palette" -> PaletteSheet(state, s, actions, onClose = { sheet = null; settingsQuery = "" },
                                 onPick = { store.select(it); store.connect(ctx) { i -> consent.launch(i) } },
                                 onLatency = { store.testLatency(state.servers.values.flatten()) },
@@ -172,11 +172,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             else -> SheetFrame(s.t("ui-not-built"), onClose = { sheet = null }) {}
                         }
                         if (state.askLanguage) LanguagePrompt(s) { store.setLocale(it) }
-                        if (state.askL3) L3Question { store.answerL3(ctx, it) }
                         state.geoFailed?.let { GeoUpdateFailed(it, store::geoRetry, store::geoKeep, store::geoDefault, store::geoDismiss) }
-                        state.l3Saved?.let { v ->
-                            L3SavedToast(v, onChange = { store.l3SavedShown(); settingsQuery = ""; settingsScroll = androidx.compose.foundation.ScrollState(0); sheet = "settings" }, onTimeout = { store.l3SavedShown() })
-                        }
                     }
                 }
             }
