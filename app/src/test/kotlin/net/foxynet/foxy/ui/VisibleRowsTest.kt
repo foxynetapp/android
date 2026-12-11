@@ -1,5 +1,6 @@
 package net.foxynet.foxy.ui
 
+import net.foxynet.foxy.app.Display
 import net.foxynet.foxy.app.Latency
 import net.foxynet.foxy.app.Server
 import org.junit.Assert.assertEquals
@@ -29,5 +30,14 @@ class VisibleRowsTest {
     @Test fun namesIgnoreCase() {
         assertEquals(listOf(2L, 1L, 3L, 4L), ids(sort = "name-up"))
         assertEquals(listOf(4L, 3L, 1L, 2L), ids(sort = "name-down"))
+    }
+
+    @Test fun loadLowToHighWithoutLoadLast() {
+        val withLoad = listOf(
+            Server(1, 1, name = "a", protocol = "vless", display = Display(load = 73)),
+            Server(2, 1, name = "b", protocol = "vless"),
+            Server(3, 1, name = "c", protocol = "vless", display = Display(load = 0)),
+        )
+        assertEquals(listOf(3L, 1L, 2L), visibleRows(withLoad, "", "", "load-up", emptyMap()).map { it.id })
     }
 }

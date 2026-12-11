@@ -60,6 +60,16 @@ data class Group(val id: Long, val name: String, val kind: JsonElement, val posi
 /** A failed download of the provider geo file [url]; [since] (null: never downloaded) is when the copy in use was fetched (unix seconds). */
 data class GeoFailure(val url: String, val file: String, val provider: String, val why: String, val since: Long?)
 
+/** The routing-file update toast: an update the provider asked for, of files the app already holds. */
+sealed interface GeoToast {
+    /** Download progress, 0-100; -1 = size unknown. */
+    data class Updating(val percent: Int) : GeoToast
+    /** Rule sets converted / to convert; total < 0 = not counted yet. */
+    data class Processing(val done: Int, val total: Int) : GeoToast
+    /** The previous files stay in use; retried at the next subscription update. */
+    data object Failed : GeoToast
+}
+
 /** The session as the UI shows it, from the runner's `SessionEvent`. */
 sealed interface Conn {
     data object Disconnected : Conn
@@ -94,6 +104,7 @@ data class AppState(
     val usub: Map<Long, UsubView> = emptyMap(),
     /** A provider geo file's update that failed while servers still use an older copy (the GeoUpdateFailed dialog). */
     val geoFailed: GeoFailure? = null,
+    val geoToast: GeoToast? = null,
     /** Local proxy ports the running attempt opened to the LAN (Allow LAN connections). */
     val lanPorts: List<Int> = emptyList(),
 ) {
@@ -231,26 +242,60 @@ class AppStore(private val app: FoxyApp) {
             val d = runCatching { json.parseToJsonElement(core.due(System.currentTimeMillis() / 1000)).jsonObject }.logged("subscriptions", "due").getOrNull() ?: return@launch
             (d["specs"] as? kotlinx.serialization.json.JsonArray)?.forEach { spec ->
                 val o = spec as? JsonObject ?: return@forEach
-                // provider geo files: first download and weekly updates (core retries a failure later)
+                // provider geo files: first download, and updates the provider asked for (core retries a failure later)
                 o["FetchAsset"]?.jsonObject?.let { a -> updateGeo(a["url"]!!.jsonPrimitive.content, a["etag"]?.jsonPrimitive?.contentOrNull) }
                     ?: importer.refresh(o)
             }
+            geoAfterRefresh()
             pruneAssets() // a refresh may have dropped or changed a provider's geo URL
         }
     }
 
     /** "Update now" for one subscription group. */
     fun refreshNow(group: Long): kotlinx.coroutines.Job =
-        io.launch { runCatching { importer.refresh(json.parseToJsonElement(core.refreshSubscription(group, System.currentTimeMillis() / 1000)).jsonObject) }.logged("subscriptions", "refresh group $group"); pruneAssets() }
+        io.launch { runCatching { importer.refresh(json.parseToJsonElement(core.refreshSubscription(group, System.currentTimeMillis() / 1000)).jsonObject) }.logged("subscriptions", "refresh group $group"); geoAfterRefresh(); pruneAssets() }
 
-    /** Fetches a provider geo file; a failure reaches the dialog through [watchGeo]. */
-    private fun updateGeo(url: String, etag: String?) {
-        // an updated file's rule sets are converted now, not at the next connect
-        runCatching { importer.fetchAsset(url, etag, assetDir) }.logged("assets", url).onSuccess { importer.convertSrs(null, assetDir) }
+    /** A refreshed subscription may ask for newer geo files (core's `due` says which): fetched now, not on a timer. */
+    private fun geoAfterRefresh() {
+        val d = runCatching { json.parseToJsonElement(core.due(System.currentTimeMillis() / 1000)).jsonObject }.logged("assets", "due after refresh").getOrNull() ?: return
+        (d["specs"] as? kotlinx.serialization.json.JsonArray)?.forEach { spec ->
+            (spec as? JsonObject)?.get("FetchAsset")?.jsonObject?.let { a -> updateGeo(a["url"]!!.jsonPrimitive.content, a["etag"]?.jsonPrimitive?.contentOrNull) }
+        }
     }
 
     /**
-     * Any provider geo download that fails (weekly update, Connect, a closed Add sheet's) opens the dialog, once per
+     * Fetches a provider geo file. Replacing a held copy shows the update toast; a failed first download reaches the
+     * dialog through [watchGeo].
+     */
+    private fun updateGeo(url: String, etag: String?) {
+        val update = runCatching { core.geoFetchedAt(url) }.getOrNull() != null
+        val progress = if (!update) null else io.launch {
+            _state.update { it.copy(geoToast = GeoToast.Updating(-1)) }
+            importer.geo.collect { m ->
+                (m[url] as? GeoDl.Running)?.let { r -> _state.update { it.copy(geoToast = GeoToast.Updating(if (r.total > 0) (r.read * 100 / r.total).toInt() else -1)) } }
+            }
+        }
+        // an updated file's rule sets are converted now, not at the next connect
+        val ok = runCatching { importer.fetchAsset(url, etag, assetDir) }.logged("assets", url).isSuccess
+        progress?.cancel()
+        if (ok) {
+            val counting = if (!update) null else {
+                Log.i("assets", "geo update $url: done")
+                _state.update { it.copy(geoToast = GeoToast.Processing(0, -1)) }
+                io.launch { importer.processing.collect { p -> p?.let { (d, t) -> _state.update { it.copy(geoToast = GeoToast.Processing(d, t)) } } } }
+            }
+            importer.convertSrs(null, assetDir)
+            counting?.cancel()
+            if (update) _state.update { it.copy(geoToast = null) }
+        } else if (update) {
+            Log.w("assets", "geo update $url failed; the previous file stays in use")
+            _state.update { it.copy(geoToast = GeoToast.Failed) }
+            io.launch { kotlinx.coroutines.delay(5000); _state.update { if (it.geoToast == GeoToast.Failed) it.copy(geoToast = null) else it } }
+        }
+    }
+
+    /**
+     * A provider geo file's first download that fails (Connect, a closed Add sheet's) opens the dialog, once per
      * failure; the open Add sheet shows its own. A file on the default files is retried quietly.
      */
     private fun watchGeo() = io.launch {
@@ -262,6 +307,8 @@ class AppStore(private val app: FoxyApp) {
             val (url, st) = failed.entries.firstOrNull { it.key !in shown } ?: return@collect
             shown += url
             if (runCatching { url in core.geoFallback() }.getOrDefault(true)) return@collect
+            // an update that failed keeps the previous file in use: the toast says so, no dialog
+            if (runCatching { core.geoFetchedAt(url) }.getOrNull() != null) return@collect
             val provider = _state.value.groups.firstOrNull { g ->
                 (g.sub?.get("provider") as? JsonObject)?.get("routing")?.let { it as? JsonObject }?.get("geo_files")?.let { it as? JsonObject }
                     ?.values?.any { (it as? JsonPrimitive)?.contentOrNull == url } == true
@@ -273,7 +320,6 @@ class AppStore(private val app: FoxyApp) {
 
     /** The GeoUpdateFailed dialog's choices. */
     fun geoRetry() = geoChoice { updateGeo(it, null) }
-    fun geoKeep() = geoChoice { core.keepGeo(it, System.currentTimeMillis() / 1000) }
     fun geoDefault() = geoChoice { core.useDefaultGeo(it); importer.convertSrs(null, assetDir) }
     fun geoDismiss() { _state.value = _state.value.copy(geoFailed = null) }
     private fun geoChoice(f: (String) -> Unit) {

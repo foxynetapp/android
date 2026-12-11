@@ -20,8 +20,10 @@ data class Display(
     @SerialName("entry_country") val entryCountry: String? = null,
     val city: String? = null,
     @SerialName("traffic_multiplier") val multiplier: Double? = null,
-    /** `Normal`, `Recommended`, `Deprecated`, `Maintenance`. */
+    /** `Normal`, `Recommended`, `Deprecated`, `Maintenance`, `New`. */
     val status: String = "Normal",
+    /** Server load, 0-100, from the last refresh; null = the provider sends none (nothing shown). */
+    @SerialName("load_percent") val load: Int? = null,
     @SerialName("status_message") val statusMessage: String? = null,
     val unusable: String? = null,
 )

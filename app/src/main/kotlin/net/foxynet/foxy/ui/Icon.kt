@@ -48,5 +48,6 @@ enum class Icon(val svg: String, val stroke: Float) {
     Pin("<g transform=\"rotate(45 12 12)\"><path d=\"M9 3h6M10 3v6l-3 4h10l-3-4V3M12 13v8\"/></g>", 1.8f),
     Device("<path d=\"M7 2h10v20H7zM11 18h2M3 9l2 2-2 2M21 9l-2 2 2 2\"/>", 1.8f),
     SendTo("<path d=\"M4 12h11M11 6l6 6-6 6M20 4v16\"/>", 1.8f),
+    Warn("<path d=\"M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z\"/>", 2f),
     PinOn("<path d=\"M9 3h6M10 3v6l-3 4h10l-3-4V3z\" fill=\"#000\"/><path d=\"M12 13v8\"/>", 1.8f);
 }

@@ -5,6 +5,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import net.foxynet.foxy.ui.theme.outerGlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -250,7 +260,7 @@ fun CriticalBanner(group: Long, a: Announcement, actions: UsubActions, modifier:
     }
 }
 
-/** The second line of a provider row: protocol, city, ×N, members, status, tags; or why it can't connect. */
+/** The second line of a provider row: protocol, members, city, ×N, the status message, tags; or why it can't connect. */
 fun serverDetail(r: Server, s: Strings): String {
     val d = r.display
     if (r.inert) return s.t("usub-unusable", "reason" to (d.unusable ?: s.t("ui-not-built")))
@@ -259,9 +269,60 @@ fun serverDetail(r: Server, s: Strings): String {
         Usub.members(r)?.let { s.t("usub-members", "n" to s.num(it.toString())) },
         d.city,
         d.multiplier?.takeIf { it != 1.0 }?.let { "×" + s.num(if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()) },
-        d.status.takeIf { it != "Normal" }?.let { s.t("usub-status-${it.lowercase()}") + (d.statusMessage?.let { m -> ": $m" } ?: "") },
+        d.statusMessage?.takeIf { d.status != "Normal" },
         d.tags.takeIf { it.isNotEmpty() }?.joinToString(", "),
     ).joinToString(" · ")
+}
+
+/**
+ * A provider status after the server's name: ⭐ Recommended and ✨ New shine (a gradient, a light top edge, a soft glow;
+ * white text at AA on every stop), 🛠️ Maintenance warns (the server may be down), ❌ Being retired steps back. The
+ * emoji is decoration: screen readers hear the word.
+ */
+@Composable
+internal fun StatusPill(status: String, s: Strings) {
+    val c = Foxy.colors
+    val shape = RoundedCornerShape(50)
+    val label = s.t("usub-status-${status.lowercase()}")
+    val (emoji, look) = when (status) {
+        "Recommended" -> "⭐" to Modifier.outerGlow(Color(0x7322C55E), 8.dp, 8.dp)
+            .background(Brush.linearGradient(listOf(Color(0xFF047857), Color(0xFF15803D), Color(0xFF0F766E))), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)), shape)
+        "New" -> "✨" to Modifier.outerGlow(Color(0x8C6366F1), 8.dp, 8.dp)
+            .background(Brush.linearGradient(listOf(Color(0xFF4F46E5), Color(0xFF5B5BF0), Color(0xFF2563EB))), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)), shape)
+        "Maintenance" -> "🛠️" to Modifier.background(c.warnSoft, shape).border(1.dp, c.warn.copy(alpha = 0.55f), shape)
+        "Deprecated" -> "❌" to Modifier.border(1.dp, c.border, shape)
+        else -> return
+    }
+    val fg = when (status) { "Maintenance" -> c.warn; "Deprecated" -> c.muted; else -> Color.White }
+    Row(
+        look.padding(horizontal = 6.dp).height(16.dp).semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        FText(emoji, 9.sp, modifier = Modifier.clearAndSetSemantics {})
+        FText(label, 10.sp, FontWeight.SemiBold, color = fg, maxLines = 1)
+    }
+}
+
+/**
+ * Server load as a small half-circle gauge, no number on screen (USUB `load_percent`; read out as "Server load 73
+ * percent"): the arc fills over the muted track, amber from 70 %, red from 90 %. One drawArc pair per row.
+ */
+@Composable
+internal fun LoadGauge(percent: Int, s: Strings) {
+    val c = Foxy.colors
+    val p = percent.coerceIn(0, 100)
+    val col = when { p >= 90 -> c.err; p >= 70 -> c.warn; else -> c.fg2 }
+    Canvas(Modifier.size(16.dp, 10.dp).semantics { contentDescription = s.t("usub-load-a11y", "p" to s.num(p.toString())) }) {
+        val w = 2.4.dp.toPx()
+        val r = 5.5.dp.toPx()
+        val topLeft = Offset(size.width / 2 - r, 8.5.dp.toPx() - r)
+        val arc = Size(r * 2, r * 2)
+        val stroke = Stroke(w, cap = StrokeCap.Round)
+        drawArc(c.border, 180f, 180f, false, topLeft, arc, style = stroke)
+        if (p > 0) drawArc(col, 180f, 180f * p / 100f, false, topLeft, arc, style = stroke)
+    }
 }
 
 /** The provider's logo (USUB §4.9; checked by core) on a neutral tile; PNG and ICO decode here, an SVG shows nothing. */

@@ -284,7 +284,8 @@ fun ServerSheet(
             }
             FilterControl(s.t("ui-sort-servers") + ": " + s.t("ui-sort-$sort"), null, Icon.Sort, menu == "sort", sort != "provider", Modifier, onClick = toggle("sort")) {
                 FilterMenu(s.t("ui-sort-by"), true, { menu = null }) {
-                    for (k in SORTS) MenuItem(s.t("ui-sort-$k"), sort == k) { sort = k; menu = null }
+                    // Load only where the provider sends it
+                    for (k in SORTS) if (k != "load-up" || all.any { it.display.load != null }) MenuItem(s.t("ui-sort-$k"), sort == k) { sort = k; menu = null }
                 }
             }
         }
@@ -338,9 +339,15 @@ fun ServerSheet(
                         Flag(r.country.orEmpty(), s, 18.dp)
                     } else Flag(r.country.orEmpty(), s, 28.dp)
                     Column(Modifier.weight(1f)) {
-                        FText(r.name, 14.sp, FontWeight.SemiBold, maxLines = 1)
-                        val warn = r.inert || r.display.status == "Maintenance" || r.display.status == "Deprecated"
-                        FText(serverDetail(r, s), 12.sp, color = if (warn) c.warn else c.muted, maxLines = 2)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FText(r.name, 14.sp, FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                            if (!r.inert) StatusPill(r.display.status, s)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val warn = r.inert || r.display.status == "Maintenance"
+                            FText(serverDetail(r, s), 12.sp, color = if (warn) c.warn else c.muted, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
+                            r.display.load?.takeIf { !r.inert }?.let { LoadGauge(it, s) }
+                        }
                     }
                     when {
                         r.id in state.testing -> LatencyPlaceholder(s.t("ui-lat-testing"))
@@ -430,7 +437,7 @@ private fun LatencyPlaceholder(label: String) {
 
 /** core's `LatencyMethod` to the catalog key suffix (`ui-lat-*`), in menu order. */
 private val LAT_METHODS = listOf("TcpConnect" to "tcp", "Icmp" to "icmp", "RealDelay" to "http")
-private val SORTS = listOf("provider", "lat-up", "lat-down", "name-up", "name-down")
+private val SORTS = listOf("provider", "lat-up", "lat-down", "name-up", "name-down", "load-up")
 
 /** The group's servers after the filters and the sort; untested or failed servers sort last both ways. */
 internal fun visibleRows(rows: List<Server>, proto: String, cc: String, sort: String, latency: Map<Long, Latency>): List<Server> {
@@ -441,6 +448,7 @@ internal fun visibleRows(rows: List<Server>, proto: String, cc: String, sort: St
         "lat-down" -> v.sortedBy { ms(it)?.let { m -> -m } ?: Long.MAX_VALUE }
         "name-up" -> v.sortedBy { it.name.lowercase() }
         "name-down" -> v.sortedByDescending { it.name.lowercase() }
+        "load-up" -> v.sortedBy { it.display.load ?: Int.MAX_VALUE }
         else -> v
     }
 }
