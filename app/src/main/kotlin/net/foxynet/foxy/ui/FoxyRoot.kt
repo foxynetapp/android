@@ -171,6 +171,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             null -> {}
                             else -> SheetFrame(s.t("ui-not-built"), onClose = { sheet = null }) {}
                         }
+                        if (state.askLanguage) LanguagePrompt(s) { store.setLocale(it) }
                         if (state.askL3) L3Question { store.answerL3(ctx, it) }
                         state.geoFailed?.let { GeoUpdateFailed(it, store::geoRetry, store::geoKeep, store::geoDefault, store::geoDismiss) }
                         state.l3Saved?.let { v ->

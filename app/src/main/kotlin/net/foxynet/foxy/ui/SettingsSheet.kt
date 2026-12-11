@@ -21,7 +21,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import net.foxynet.foxy.ui.theme.GlassLevel
+import net.foxynet.foxy.ui.theme.LocalHaze
+import net.foxynet.foxy.ui.theme.flat
+import net.foxynet.foxy.ui.theme.glass
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -114,7 +123,8 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
         Column(Modifier.weight(1f, fill = false).verticalScroll(if (pages.isEmpty()) rootScroll else pageScroll).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             if (pages.isEmpty()) {
                 TextBox(query, s.t("ui-set-search"), placeholder = s.t("ui-set-search")) { query = it }
-                Language(s, onLanguage)
+                // through the doc too, so this sheet's next save keeps the choice
+                Language(s) { doc = JsonObject((doc as? JsonObject).orEmpty() + ("language" to JsonPrimitive(it))); onLanguage(it) }
             }
             val shown = withoutShellDrawn(if (pages.isEmpty()) filter(f, query.trim(), s) else pageSections(pages.last()))
             if (shown.isEmpty()) FText(s.t("ui-set-no-match"), 13.sp, color = c.muted, modifier = Modifier.padding(top = 14.dp))
@@ -169,13 +179,44 @@ private fun filter(sections: JsonArray, q: String, s: Strings): JsonArray {
     return JsonArray(out)
 }
 
-/** The bundled locales as a select, each with its flag (US for English, Iran for Persian). */
+/** The bundled locales: code, native name, flag (US for English, Iran for Persian). */
+private val LANGUAGES = listOf(Triple("en", "English", "us"), Triple("fa", "فارسی", "ir"))
+
+/** The bundled locales as a select, each with its flag. */
 @Composable
 private fun Language(s: Strings, onLanguage: (String) -> Unit) {
     val c = Foxy.colors
-    val flags = mapOf("en" to "us", "fa" to "ir")
     Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FText(s.t("ui-set-language"), 12.sp, FontWeight.SemiBold, color = c.fg2)
-        Dropdown(s.t("ui-set-language"), listOf("en" to "English", "fa" to "فارسی"), s.locale, lead = { Flag(flags[it].orEmpty(), s, 22.dp) }) { onLanguage(it) }
+        Dropdown(s.t("ui-set-language"), LANGUAGES.map { it.first to it.second }, s.locale,
+            lead = { code -> Flag(LANGUAGES.first { it.first == code }.third, s, 22.dp) }) { onLanguage(it) }
+    }
+}
+
+/** First launch (no language saved yet): the bundled locales as flat rows on one glass card; closing it keeps the current one. */
+@Composable
+fun LanguagePrompt(s: Strings, onPick: (String) -> Unit) {
+    val c = Foxy.colors
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+    androidx.compose.ui.window.Dialog(onDismissRequest = { onPick(s.locale) }) {
+        Column(
+            Modifier.fillMaxWidth().glass(c, LocalHaze.current, GlassLevel.Strong, shape)
+                .background(c.bg.copy(alpha = 0.9f), shape).padding(20.dp).semantics { paneTitle = s.t("ui-set-language") },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FText(s.t("ui-set-language"), 18.sp, FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
+            for ((code, name, flag) in LANGUAGES) {
+                val row = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).flat(c, row).clickable(role = Role.Button) { onPick(code) }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Flag(flag, s, 28.dp)
+                    FText(name, 15.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (code == s.locale) FIcon(Icon.Check, c.fg2, 16.dp)
+                }
+            }
+        }
     }
 }

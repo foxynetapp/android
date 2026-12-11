@@ -83,6 +83,8 @@ data class AppState(
     val checkingIp: Boolean = false,
     /** What carries the session (live info). */
     val engine: String? = null,
+    /** No language saved yet (first launch): ask for one. */
+    val askLanguage: Boolean = false,
     /** Core asked the one-time L3 routing question (`Event::AskL3Routing`). */
     val askL3: Boolean = false,
     /** The answer just saved ("AllRules" / "IpOnly"), for the toast. */
@@ -116,6 +118,11 @@ class AppStore(private val app: FoxyApp) {
     private val tester by lazy { LatencyTester(app, core) { latencyUrl() } }
 
     init {
+        // the saved language; none yet means first launch, which asks (the system's meanwhile)
+        io.launch {
+            val lang = runCatching { json.parseToJsonElement(core.settings()).jsonObject["language"]?.jsonPrimitive?.contentOrNull }.getOrNull().orEmpty()
+            if (lang.isEmpty()) _state.update { it.copy(askLanguage = true) } else _strings.value = Strings.load(lang)
+        }
         // Session events only mirror the runner (already in `session`): no DB reload for them (battery).
         io.launch {
             app.events.collect { e ->
@@ -305,7 +312,14 @@ class AppStore(private val app: FoxyApp) {
         val NOT_ON_ANDROID = setOf("pptp")
     }
 
-    fun setLocale(locale: String) { _strings.value = Strings.load(locale) }
+    /** Shows [locale] at once and saves it (core's `language`), which also answers the first-launch question. */
+    fun setLocale(locale: String) {
+        _strings.value = Strings.load(locale)
+        _state.update { it.copy(askLanguage = false) }
+        io.launch {
+            runCatching { core.saveSettings(JsonObject(json.parseToJsonElement(core.settings()).jsonObject + ("language" to JsonPrimitive(locale))).toString()) }
+        }
+    }
 
     fun reload() {
         val groups = json.decodeFromString<List<Group>>(core.groups())
