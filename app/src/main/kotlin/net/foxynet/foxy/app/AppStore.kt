@@ -6,6 +6,7 @@ import net.foxynet.foxy.Log
 import net.foxynet.foxy.logged
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +81,8 @@ data class AppState(
     val latency: Map<Long, Latency> = emptyMap(),
     /** Servers whose latency test is running (each row shows a placeholder). */
     val testing: Set<Long> = emptySet(),
+    /** Servers waiting in a latency run for their turn ("queued"). */
+    val queued: Set<Long> = emptySet(),
     /** Public IP from the last user-triggered check; DNS servers of the network that carries traffic. */
     val ip: String? = null,
     val checkingIp: Boolean = false,
@@ -114,6 +117,11 @@ class AppStore(private val app: FoxyApp) {
     val importer by lazy { Importer(core) }
     val login by lazy { LoginFlow(core, importer, io) }
     private val tester by lazy { LatencyTester(app, core) { latencyUrl() } }
+    private val runner by lazy {
+        ProbeRunner(tester, { Log.i("latency", it) }, { id -> _state.value.servers.values.flatten().firstOrNull { it.id == id }?.let(::serverLabel) ?: "server $id" })
+    }
+    /** Latency runs going on: Stop, a connect or a disconnect cancels them. */
+    private val runs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
 
     init {
         // the bundled geo set, registered once per install: rule sets are converted from it at import, not at connect
@@ -145,6 +153,8 @@ class AppStore(private val app: FoxyApp) {
                 // the state's kind and its server: a switch goes Connected(A) → Connected(B) without another kind between
                 val key = conn::class to when (conn) { is Conn.Connected -> conn.server; is Conn.Connecting -> conn.server; else -> null }
                 if (key != last) {
+                    // a run measures the path as it was: a connect or a disconnect ends it
+                    if (last != null) stopLatency()
                     // a looked-up public IP belongs to the path it was checked on: drop it when the state changes
                     if (last != null) { ipGen++; _state.value = _state.value.copy(ip = null, checkingIp = false) }
                     last = key
@@ -283,7 +293,11 @@ class AppStore(private val app: FoxyApp) {
     /** Whether the user has picked a latency method in the server sheet once: from then on its button tests at once. */
     fun latencyChosen(): Boolean = app.getSharedPreferences("latency", Context.MODE_PRIVATE).getBoolean("chosen", false)
 
-    /** Tests these servers now (the server sheet's latency button, a row swipe; after a connect, the selected one). A [method] picked in the sheet is saved to Settings first. Servers already under test are skipped. */
+    /**
+     * Tests these servers now, in this order (the server sheet's latency button with the rows it shows, a row swipe,
+     * the ping tile): one [ProbeRunner] run; the connected server is measured through the tunnel instead. A [method]
+     * picked in the sheet is saved to Settings first. Servers already queued or under test are skipped.
+     */
     fun testLatency(servers: List<Server>, method: String? = null) {
         if (method != null) {
             app.getSharedPreferences("latency", Context.MODE_PRIVATE).edit().putBoolean("chosen", true).apply()
@@ -291,16 +305,46 @@ class AppStore(private val app: FoxyApp) {
                 runCatching { core.saveSettings(JsonObject(json.parseToJsonElement(core.settings()).jsonObject + ("latency_method" to JsonPrimitive(method))).toString()) }
             }
         }
-        val ids = servers.map { it.id }.toSet() - _state.value.testing
-        if (ids.isEmpty()) return
-        _state.update { it.copy(testing = it.testing + ids) }
+        val busy = _state.value.let { it.queued + it.testing }
+        val list = servers.filter { it.id !in busy }
+        if (list.isEmpty()) return
+        val ids = list.map { it.id }
+        _state.update { it.copy(queued = it.queued + ids) }
+        val conn = _state.value.session.conn
+        val through = list.firstOrNull { conn is Conn.Connected && it.id == conn.server }
         val m = method ?: latencyMethod()
-        // each row shows its own result as it lands, not when the slowest of the batch is done
-        for (s in servers.filter { it.id in ids }) io.launch {
-            val r = runCatching { tester.measure(s, m) }.logged("latency", "server ${s.id}").getOrNull()
-            _state.update { it.copy(latency = if (r != null) it.latency + (s.id to r) else it.latency, testing = it.testing - s.id) }
+        val job = io.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                if (conn is Conn.Disconnected || conn is Conn.Error) tester.usePhysicalNetwork()
+                through?.let { sel ->
+                    _state.update { it.copy(queued = it.queued - sel.id, testing = it.testing + sel.id) }
+                    val r = runCatching { tester.throughTunnel(sel) }.logged("latency", "server ${sel.id}").getOrNull()
+                    _state.update { it.copy(latency = if (r != null) it.latency + (sel.id to r) else it.latency, testing = it.testing - sel.id) }
+                }
+                runner.run(ids - setOfNotNull(through?.id), m != "TcpConnect",
+                    onTesting = { id -> _state.update { it.copy(queued = it.queued - id, testing = it.testing + id) } },
+                    onResult = { id, l ->
+                        if (l.method != NOT_MEASURABLE && !l.engineFailed) {
+                            runCatching { core.reportLatency(id, l.method, l.ms?.toUInt(), System.currentTimeMillis() / 1000) }.logged("latency", "report")
+                        }
+                        _state.update { it.copy(latency = it.latency + (id to l), queued = it.queued - id, testing = it.testing - id) }
+                    })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                Log.i("latency", "run of ${ids.size} stopped")
+                throw e
+            } catch (e: Exception) {
+                Log.e("latency", "run of ${ids.size} failed", e)
+            } finally {
+                _state.update { it.copy(queued = it.queued - ids.toSet(), testing = it.testing - ids.toSet()) }
+            }
         }
+        runs += job
+        job.invokeOnCompletion { runs -= job }
+        job.start()
     }
+
+    /** Stops every latency run (the sheet's Stop, a connect or a disconnect); results already in stay. */
+    fun stopLatency() = runs.toList().forEach { it.cancel() }
 
     /** The real-delay test URL from Settings. */
     fun latencyUrl(): String = json.parseToJsonElement(core.settings()).jsonObject["latency_url"]?.jsonPrimitive?.content

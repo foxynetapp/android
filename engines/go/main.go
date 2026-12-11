@@ -282,16 +282,17 @@ func engine_measure(kind C.int, cfg *C.char, n C.int, url *C.char, timeoutMs C.i
 	// One deadline for the whole measurement, engine boot included
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	d, err := realDelay(ctx, dial, target)
+	d, err := realDelay(ctx, dial, target, 0, 0)
 	if err != nil {
 		return fail(err)
 	}
 	return C.longlong(max(d.Milliseconds(), 1))
 }
 
-// realDelay times GETs to target over dial: a warm-up request (engine boot, DNS, proxy and TLS handshakes), then
-// follow-ups on the same kept-alive proxied connection, which time the round trip through the server.
-func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) (net.Conn, error), target string) (time.Duration, error) {
+// realDelay times GETs to target over dial: a warm-up request (DNS, proxy and TLS handshakes), then follow-ups on
+// the same kept-alive proxied connection, which time the round trip through the server. warm bounds the warm-up
+// and follow each follow-up (0: ctx alone); a follow-up that fails or runs out leaves the warm-up's time.
+func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) (net.Conn, error), target string, warm, follow time.Duration) (time.Duration, error) {
 	transport := &http.Transport{
 		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) },
 		MaxIdleConnsPerHost: 1,
@@ -301,7 +302,7 @@ func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) 
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	get := func() (time.Duration, error) {
+	get := func(ctx context.Context) (time.Duration, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return 0, err
@@ -317,25 +318,35 @@ func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) 
 		resp.Body.Close()
 		return d, nil
 	}
-	warm, err := get()
+	within := func(d time.Duration) (context.Context, context.CancelFunc) {
+		if d <= 0 {
+			return context.WithCancel(ctx)
+		}
+		return context.WithTimeout(ctx, d)
+	}
+	wctx, done := within(warm)
+	defer done()
+	w, err := get(wctx)
 	// sing-box endpoints (WireGuard, OpenVPN) come up in the background after the box starts: wait for them
 	// within the same deadline instead of failing the first request
-	for err != nil && strings.Contains(err.Error(), "not ready") && ctx.Err() == nil {
+	for err != nil && strings.Contains(err.Error(), "not ready") && wctx.Err() == nil {
 		time.Sleep(100 * time.Millisecond)
-		warm, err = get()
+		w, err = get(wctx)
 	}
 	if err != nil {
 		return 0, err
 	}
-	var follow []time.Duration
+	var fs []time.Duration
 	for range 2 {
-		d, err := get()
+		fctx, done := within(follow)
+		d, err := get(fctx)
+		done()
 		if err != nil {
 			break
 		}
-		follow = append(follow, d)
+		fs = append(fs, d)
 	}
-	return pickDelay(warm, follow), nil
+	return pickDelay(w, fs), nil
 }
 
 // engine_probe sends one HTTP GET to url through a running instance's exit, to tell a tunnel that carries traffic

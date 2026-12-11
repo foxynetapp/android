@@ -8,68 +8,81 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import net.foxynet.foxy.Log
 import net.foxynet.foxy.logged
 import net.foxynet.foxy.engine.Engines
 import uniffi.foxy.FoxyCore
+import uniffi.foxy.wgRunner
 import java.net.Inet6Address
 import java.net.InetSocketAddress
 
-/** One latency result: ms, or null when the server didn't answer; [method] as core names it. */
-data class Latency(val ms: Long?, val method: String)
+/** One latency result: ms, or null when the server didn't answer; [method] as core names it; [engineFailed]: the probe's engine never came up. */
+data class Latency(val ms: Long?, val method: String, val engineFailed: Boolean = false)
 
 /** [Latency.method] when no method can measure the server (a TCP connect to a UDP-only protocol). */
 const val NOT_MEASURABLE = "NotMeasurable"
 
-/** Protocols that only speak UDP: a TCP connect can't reach them. */
-private val UDP_ONLY = setOf("wireguard", "amneziawg", "hysteria", "hysteria2", "tuic")
-
-/** System VPNs on UDP (IKE, L2TP): no proxy to send a request through and no TCP port, so ICMP. */
-private val ICMP_ONLY = setOf("ikev2", "l2tp")
-
-/** How long a server gets before it reads "timeout"; quick failures are retried within it. */
+/** How long a server gets before it reads "timeout" (the connected server, measured through the tunnel). */
 private const val BUDGET_MS = 5000L
+
+/** A probe's warm-up request (connect and handshakes included) and each of its two follow-ups. */
+private const val WARM_MS = 5000
+private const val FOLLOW_MS = 2000
 
 private const val TAG = "latency"
 
 /**
- * Latency tests, only on demand (the server sheet's test button, a connect): never periodic, so nothing runs
- * while the screen is off (battery). Real delay (an HTTP request through the server, via the engine with
- * protected sockets) where core can build a probe; ICMP for the UDP system VPNs; else a TCP connect, both on the
- * physical network. Four at a time.
+ * Latency tests, only on demand (the server sheet's test button, a row swipe, the ping tile, a connect): never
+ * periodic, so nothing runs while the screen is off (battery). [ProbeRunner]'s I/O: core's probe plan, real delay
+ * through the engines with protected sockets, TCP connect and ICMP on the physical network.
  */
-class LatencyTester(private val ctx: Context, private val core: FoxyCore, private val url: () -> String) {
-    private val limit = Semaphore(4)
+class LatencyTester(private val ctx: Context, private val core: FoxyCore, private val url: () -> String) : ProbeIo {
+    override fun plan(ids: List<Long>, realDelay: Boolean): List<ProbeGroup> = parsePlan(core.probePlan(ids, realDelay))
 
-    /** [method] is core's `LatencyMethod`: `TcpConnect` skips the engine; `Icmp` runs as real delay except where ICMP is the only way. */
-    suspend fun measure(s: Server, method: String): Latency = withContext(Dispatchers.IO) { limit.withPermit { one(s, method) } }
-
-    private fun one(s: Server, method: String): Latency {
-        val now = System.currentTimeMillis() / 1000
-        val proto = s.protocol.lowercase()
-        val who = label(s)
-        val probe = if (method == "TcpConnect" || proto in ICMP_ONLY) null
-            else runCatching { core.probeConfig(s.id) }.onFailure { Log.i(TAG, "$who: no probe: ${it.message}") }.getOrNull()
-        val (m, attempt) = when {
-            proto in ICMP_ONLY -> "Icmp" to { left: Long -> icmp(s.host, left) }
-            probe != null -> "RealDelay" to { left: Long ->
-                // the reason goes to the log: a failed probe otherwise just reads "timeout"
-                runCatching { Engines.measure(probe.engine, probe.config, url(), left.toInt(), who) }
-                    .onFailure { Log.w(TAG, "$who: ${probe.engine} probe failed: ${it.message}") }.getOrNull()
-            }
-            // nothing listens on TCP there: a connect would always read "timeout" (shown as "n/a", not stored)
-            proto in UDP_ONLY -> return Latency(null, NOT_MEASURABLE).also { Log.i(TAG, "$who: not measurable over TCP") }
-            else -> "TcpConnect" to { left: Long -> tcp(s.host, s.port, left) }
+    override fun batch(group: ProbeGroup, concurrency: Int, label: String): ProbeBatch {
+        val h = Engines.measureBatch(group.engine, group.config!!, group.servers.mapNotNull { it.tag }, url(), concurrency, WARM_MS, FOLLOW_MS, label)
+        return object : ProbeBatch {
+            override fun next(waitMs: Int) = Engines.measureNext(h, waitMs)?.let { Json.parseToJsonElement(it).jsonObject }
+            override fun cancel() = Engines.measureCancel(h)
         }
-        Log.i(TAG, "$who: $m")
-        val r = Latency(withinBudget(attempt), m)
-        Log.i(TAG, "$who: $m ${r.ms?.let { "$it ms" } ?: "timeout"}")
-        runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }.logged(TAG, "report")
-        return r
+    }
+
+    override fun awg(t: ProbeTarget): Long {
+        val wg = wgRunner(pinEndpoints(t.config!!))
+        // a tunnel without DNS servers of its own still has to resolve the test URL's host through itself
+        return Engines.awgMeasure(wg.uapi, wg.addresses, wg.dns.ifEmpty { listOf("1.1.1.1") }, wg.mtu.toInt(), url(), WARM_MS, FOLLOW_MS)
+    }
+
+    override fun direct(t: ProbeTarget): Long? = if (t.method == "Icmp") icmp(t.host, WARM_MS.toLong()) else tcp(t.host, t.port, WARM_MS.toLong())
+
+    /** wg-quick `Endpoint` host names to addresses, resolved on the physical network (amneziawg-go takes addresses only). */
+    private fun pinEndpoints(conf: String): String {
+        val net = physical() ?: return conf
+        val endpoint = Regex("""^(\s*Endpoint\s*=\s*)([^\s\[\]:]+):(\d+)\s*$""", RegexOption.IGNORE_CASE)
+        return conf.lines().joinToString("\n") { line ->
+            val m = endpoint.find(line) ?: return@joinToString line
+            val (head, host, port) = m.destructured
+            val ip = runCatching { net.getAllByName(host).let { a -> a.firstOrNull { it !is Inet6Address } ?: a.first() } }.getOrNull() ?: return@joinToString line
+            head + (if (ip is Inet6Address) "[${ip.hostAddress}]" else ip.hostAddress) + ":" + port
+        }
+    }
+
+    /**
+     * While no session runs, the engines learn the physical network here: sing-box pauses its network without a
+     * default interface ("missing default interface", and WireGuard probes then time out), and sockets bind to it.
+     * The VPN service feeds both itself while it runs.
+     */
+    fun usePhysicalNetwork() {
+        val n = physical() ?: return
+        val lp = ctx.getSystemService(ConnectivityManager::class.java).getLinkProperties(n) ?: return
+        val name = lp.interfaceName ?: return
+        Engines.setUnderlyingNetwork(n.networkHandle)
+        Engines.setDefaultInterface(name, if (Build.VERSION.SDK_INT >= 29 && lp.mtu > 0) lp.mtu else 1500, lp.linkAddresses.map { "${it.address.hostAddress}/${it.prefixLength}" })
     }
 
     /**
@@ -90,9 +103,9 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
                 }
                 val warm = get()
                 listOfNotNull(runCatching { get() }.getOrNull(), runCatching { get() }.getOrNull()).minOrNull() ?: warm
-            }.onFailure { Log.w(TAG, "${label(s)}: through the tunnel: ${it.message}") }.getOrNull()
+            }.onFailure { Log.w(TAG, "${serverLabel(s)}: through the tunnel: ${it.message}") }.getOrNull()
         }, "RealDelay")
-        Log.i(TAG, "${label(s)}: through the tunnel ${r.ms?.let { "$it ms" } ?: "timeout"}")
+        Log.i(TAG, "${serverLabel(s)}: through the tunnel ${r.ms?.let { "$it ms" } ?: "timeout"}")
         runCatching { core.reportLatency(s.id, r.method, r.ms?.toUInt(), now) }.logged(TAG, "report")
         r
     }
@@ -149,7 +162,6 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
         }.onFailure { Log.w(TAG, "icmp $host: ${it.message}") }.getOrNull()
     }
 
-    private fun label(s: Server) = "server ${s.id} \"${s.name}\" (${s.protocol})"
 
     private fun physical(): Network? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -160,3 +172,6 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
         return cm.activeNetwork?.takeIf(::ok) ?: cm.allNetworks.firstOrNull(::ok)
     }
 }
+
+/** How the log names a server. */
+fun serverLabel(s: Server) = "server ${s.id} \"${s.name}\" (${s.protocol})"

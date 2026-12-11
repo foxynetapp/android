@@ -167,7 +167,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                                 onAdded = { store.reload(); sheet = null; addText = "" },
                                 onManual = { editTarget = EditTarget.New(it); sheet = "editor" },
                             )
-                            "servers" -> ServerSheet(state, s, groupTarget, usubActions, store.login.busy, onClose = { sheet = null }, onEdit = { editTarget = EditTarget.Existing(it.id); sheet = "editor" }, onGroup = { groupTarget = it; sheet = "group" }, latMethod = remember { store.latencyMethod() }, latChosen = remember { store.latencyChosen() }, onTest = { rows, m -> store.testLatency(rows, m) },
+                            "servers" -> ServerSheet(state, s, groupTarget, usubActions, store.login.busy, onClose = { sheet = null }, onEdit = { editTarget = EditTarget.Existing(it.id); sheet = "editor" }, onGroup = { groupTarget = it; sheet = "group" }, latMethod = remember { store.latencyMethod() }, latChosen = remember { store.latencyChosen() }, onTest = { rows, m -> store.testLatency(rows, m) }, onStopTest = { store.stopLatency() },
                                 onAdd = { addStep = AddStep.Menu; sheet = "add" }, onUpdate = { store.refreshNow(it) }, onShare = { shareTarget = it; sheet = "share" },
                                 onShareGroup = { shareGroup = it; groupTarget = it.id; sheet = "groupshare" }) { server ->
                                 val conn = state.session.conn

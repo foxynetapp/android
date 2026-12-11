@@ -198,7 +198,7 @@ fun SheetFrame(
 @Composable
 fun ServerSheet(
     state: AppState, s: Strings, initialTab: Long? = null, usub: UsubActions, loginBusy: Boolean,
-    onClose: () -> Unit, onEdit: (Server) -> Unit, onGroup: (Long?) -> Unit, latMethod: String, latChosen: Boolean, onTest: (List<Server>, String?) -> Unit,
+    onClose: () -> Unit, onEdit: (Server) -> Unit, onGroup: (Long?) -> Unit, latMethod: String, latChosen: Boolean, onTest: (List<Server>, String?) -> Unit, onStopTest: () -> Unit,
     onAdd: () -> Unit, onUpdate: (Long) -> kotlinx.coroutines.Job, onShare: (Server) -> Unit, onShareGroup: (Group) -> Unit,
     onPick: (Server) -> Unit,
 ) {
@@ -246,7 +246,10 @@ fun ServerSheet(
                 tint = c.fg2, iconSize = 18.dp, enabled = group != null, shape = sq) { group?.let(onShareGroup) }
         }
         val all = state.servers[tab].orEmpty()
-        val testing = all.any { it.id in state.testing }
+        // provider tags (USUB) narrow the filtered rows further; a test covers the rows shown, in their order
+        val tags = all.flatMap { it.display.tags }.distinct()
+        val rows = visibleRows(all, proto, cc, sort, state.latency).let { r -> tag?.let { t -> r.filter { t in it.display.tags } } ?: r }
+        val testing = rows.any { it.id in state.testing || it.id in state.queued }
         // filter row: Protocol and Country selects, then the latency method and sort menus
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val protos = all.map { it.protocol }.distinct()
@@ -266,14 +269,15 @@ fun ServerSheet(
             }
             val latKey = LAT_METHODS.firstOrNull { it.first == lat }?.second ?: "http"
             // on demand only: never a background loop (battery); a spinner while a test runs
-            FilterControl(s.t("ui-test-latency") + ": " + s.t("ui-lat-$latKey"), null, Icon.Bolt, menu == "lat", false, Modifier, c.fg2,
-                onClick = { if (chosen) onTest(all, null) else toggle("lat")() }, busy = testing) {
+            // while a run goes, the button stops it
+            FilterControl(if (testing) s.t("ui-lat-stop") else s.t("ui-test-latency") + ": " + s.t("ui-lat-$latKey"), null, if (testing) Icon.Close else Icon.Bolt, menu == "lat", false, Modifier, c.fg2,
+                onClick = { if (testing) onStopTest() else if (chosen) onTest(rows, null) else toggle("lat")() }) {
                 FilterMenu(s.t("ui-test-latency-with"), true, { menu = null }) {
                     // Limitation: no unprivileged ICMP ping socket yet, so ICMP is left out; build it to list it
                     for ((m, k) in LAT_METHODS.filter { it.first != "Icmp" }) {
                         MenuItem(s.t("ui-lat-$k"), lat == m, s.t("ui-lat-$k-hint")) {
                             // picking a method (even the checked one) re-tests the group
-                            lat = m; menu = null; chosen = true; onTest(all, m)
+                            lat = m; menu = null; chosen = true; onTest(rows, m)
                         }
                     }
                 }
@@ -284,9 +288,6 @@ fun ServerSheet(
                 }
             }
         }
-        // provider tags (USUB) narrow the filtered rows further
-        val tags = all.flatMap { it.display.tags }.distinct()
-        val rows = visibleRows(all, proto, cc, sort, state.latency).let { r -> tag?.let { t -> r.filter { t in it.display.tags } } ?: r }
         if (rows.isEmpty() && all.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FText(s.t("ui-no-match"), 13.sp, color = c.muted)
@@ -341,17 +342,44 @@ fun ServerSheet(
                         val warn = r.inert || r.display.status == "Maintenance" || r.display.status == "Deprecated"
                         FText(serverDetail(r, s), 12.sp, color = if (warn) c.warn else c.muted, maxLines = 2)
                     }
-                    if (r.id in state.testing) LatencyPlaceholder(s.t("ui-lat-testing"))
-                    else state.latency[r.id]?.let { l ->
-                        val na = l.method == net.foxynet.foxy.app.NOT_MEASURABLE
-                        val col = when { na -> c.muted; l.ms == null -> c.err; l.ms < 150 -> c.ok; l.ms < 400 -> c.warn; else -> c.err }
-                        FText(if (na) s.t("ui-lat-na") else if (l.ms == null) s.t("ui-lat-timeout") else s.num(l.ms.toString()) + " " + s.t("ui-unit-ms"), 12.sp, FontWeight.SemiBold, color = col, tabular = true)
+                    when {
+                        r.id in state.testing -> LatencyPlaceholder(s.t("ui-lat-testing"))
+                        r.id in state.queued -> FText(s.t("ui-lat-queued"), 12.sp, color = c.muted.copy(alpha = 0.7f))
+                        else -> state.latency[r.id]?.let { LatencyResult(it, s) }
                     }
                     RoundButton(Icon.Pencil, s.t("ui-act-edit") + " " + r.name, 40.dp, tint = c.muted, iconSize = 16.dp) { onEdit(r) }
                 }
                 }
             }
         }
+        if (rows.any { state.latency[it.id]?.let(::partial) == true && it.id !in state.testing }) {
+            FText(s.t("ui-lat-partial-note"), 11.sp, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp))
+        }
+    }
+}
+
+/** A TCP connect or ICMP echo that answered: the server is up, which says less than a request through it. */
+private fun partial(l: Latency) = l.ms != null && (l.method == "TcpConnect" || l.method == "Icmp")
+
+/** A row's latency: ms coloured by speed (a darker shade, tagged `TCP*` / `ICMP*`, for a partial test), or why none. */
+@Composable
+private fun LatencyResult(l: Latency, s: Strings) {
+    val c = Foxy.colors
+    val na = l.method == net.foxynet.foxy.app.NOT_MEASURABLE
+    val ms = l.ms
+    val col = when { na -> c.muted; ms == null -> c.err; ms < 150 -> c.ok; ms < 400 -> c.warn; else -> c.err }
+    if (ms == null || !partial(l)) {
+        FText(when { na -> s.t("ui-lat-na"); l.engineFailed -> s.t("ui-lat-engine-failed"); ms == null -> s.t("ui-lat-timeout"); else -> s.num(ms.toString()) + " " + s.t("ui-unit-ms") }, 12.sp, FontWeight.SemiBold, color = col, tabular = true)
+        return
+    }
+    val tag = s.t(if (l.method == "Icmp") "ui-lat-tag-icmp" else "ui-lat-tag-tcp")
+    val dark = androidx.compose.ui.graphics.lerp(col, Color.Black, 0.25f)
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = s.t("ui-lat-partial-a11y", "ms" to s.num(ms.toString()), "method" to tag) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FText("$tag*", 10.sp, FontWeight.SemiBold, color = dark, modifier = Modifier.clip(RoundedCornerShape(4.dp)).border(1.dp, dark, RoundedCornerShape(4.dp)).padding(horizontal = 3.dp))
+        FText(s.num(ms.toString()) + " " + s.t("ui-unit-ms"), 12.sp, FontWeight.SemiBold, color = dark, tabular = true)
     }
 }
 
@@ -419,7 +447,7 @@ internal fun visibleRows(rows: List<Server>, proto: String, cc: String, sort: St
 
 /** A filter-row control: a select showing [value] (flexible width), or a 40dp [icon] square; [menu] drops under it while [open]. */
 @Composable
-private fun FilterControl(label: String, value: String?, icon: Icon?, open: Boolean, marked: Boolean, modifier: Modifier, tint: Color = Foxy.colors.fg2, onClick: () -> Unit, busy: Boolean = false, menu: @Composable () -> Unit) {
+private fun FilterControl(label: String, value: String?, icon: Icon?, open: Boolean, marked: Boolean, modifier: Modifier, tint: Color = Foxy.colors.fg2, onClick: () -> Unit, menu: @Composable () -> Unit) {
     val c = Foxy.colors
     val shape = RoundedCornerShape(12.dp)
     Box(modifier) {
@@ -435,8 +463,7 @@ private fun FilterControl(label: String, value: String?, icon: Icon?, open: Bool
             if (value != null) {
                 FText(value, 13.sp, maxLines = 1, modifier = Modifier.weight(1f).clearAndSetSemantics { })
                 FIcon(Icon.ChevronDown, c.fg2, 12.dp)
-            } else if (busy) Spinner(c.warn, label, 15.dp)
-            else if (icon != null) FIcon(icon, tint, 15.dp)
+            } else if (icon != null) FIcon(icon, tint, 15.dp)
         }
         if (open) menu()
     }

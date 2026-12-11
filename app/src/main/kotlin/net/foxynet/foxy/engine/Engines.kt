@@ -23,6 +23,10 @@ internal interface EngineLib : Library {
     fun engine_awg_bridge_start(uapi: ByteArray, n: Int, addrs: String, dns: String, mtu: Int, port: Int, user: String, pass: String): Long
     fun engine_measure(kind: Int, cfg: ByteArray, n: Int, url: String, timeoutMs: Int, label: String): Long
     fun engine_probe(handle: Long, tag: String, url: String, timeoutMs: Int): Long
+    fun engine_measure_batch(kind: Int, cfg: ByteArray, n: Int, tags: String, url: String, concurrency: Int, warmMs: Int, followMs: Int, label: String): Long
+    fun engine_measure_next(handle: Long, waitMs: Int): Pointer
+    fun engine_measure_cancel(handle: Long)
+    fun engine_awg_measure(uapi: ByteArray, n: Int, addrs: String, dns: String, mtu: Int, url: String, warmMs: Int, followMs: Int): Long
     fun engine_awg_handshaken(handle: Long): Int
     fun engine_awg_start_fd(fd: Int, uapi: ByteArray, n: Int): Long
     fun engine_awg_socket(handle: Long, v6: Int): Int
@@ -92,6 +96,32 @@ object Engines {
         val kind = if (engine == "SingBox") SING_BOX else XRAY
         val bytes = config.toByteArray()
         val ms = lib.engine_measure(kind, bytes, bytes.size, url, timeoutMs, label)
+        if (ms < 0) throw EngineException(lastError())
+        return ms
+    }
+
+    /**
+     * Probes every outbound [tags] of an outbound-only config (a `probe_plan` group) through one instance,
+     * [concurrency] at a time, in the background; read its events with [measureNext], stop it with [measureCancel].
+     * [warmMs] bounds each warm-up request, [followMs] each of two follow-ups. Returns the batch's handle.
+     */
+    fun measureBatch(engine: String, config: String, tags: List<String>, url: String, concurrency: Int, warmMs: Int, followMs: Int, label: String): Long {
+        val bytes = config.toByteArray()
+        return lib.engine_measure_batch(if (engine == "SingBox") SING_BOX else XRAY, bytes, bytes.size, tags.joinToString(","), url, concurrency, warmMs, followMs, label)
+    }
+
+    /** The batch's next event (a JSON object), waiting up to [waitMs]; null when none came. */
+    fun measureNext(handle: Long, waitMs: Int): String? {
+        val p = lib.engine_measure_next(handle, waitMs)
+        return try { p.getString(0).ifEmpty { null } } finally { lib.engine_free(p) }
+    }
+
+    fun measureCancel(handle: Long) = lib.engine_measure_cancel(handle)
+
+    /** Real delay through an AmneziaWG / WireGuard server on a userspace netstack (no VPN interface), in ms. */
+    fun awgMeasure(uapi: String, addrs: List<String>, dns: List<String>, mtu: Int, url: String, warmMs: Int, followMs: Int): Long {
+        val bytes = uapi.toByteArray()
+        val ms = lib.engine_awg_measure(bytes, bytes.size, addrs.joinToString(","), dns.joinToString(","), mtu, url, warmMs, followMs)
         if (ms < 0) throw EngineException(lastError())
         return ms
     }
