@@ -55,8 +55,8 @@ func openPPPTun(res pppResult) (*os.File, error) {
 		"mtu": res.MTU, "inet4": []string{res.Addr.String() + "/32"}, "routes": []string{"0.0.0.0/0", "::/0"}, "ppp_dns": dns,
 	})
 	fd := openTunFromHost(string(spec))
-	if fd < 0 {
-		return nil, errors.New("the VPN interface couldn't be created")
+	if fd <= 0 { // 0: the Kotlin callback was garbage-collected (JNA returns 0), never a real tun fd
+		return nil, fmt.Errorf("the VPN interface couldn't be created (fd %d)", fd)
 	}
 	return pollable(fd, "tun")
 }

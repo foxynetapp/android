@@ -242,8 +242,9 @@ func (*platform) OpenInterface(options *tun.Options, _ option.TunPlatformOptions
 	cs := C.CString(string(data))
 	fd := int(C.call_open_tun(f, cs))
 	C.free(unsafe.Pointer(cs))
-	if fd < 0 {
-		return nil, errors.New("VpnService.Builder.establish failed")
+	// 0 is what JNA returns when the Kotlin callback was garbage-collected; a real tun fd is never 0 (stdin).
+	if fd <= 0 {
+		return nil, fmt.Errorf("VpnService.Builder.establish failed (fd %d)", fd)
 	}
 	if ifr, err := unix.NewIfreq(""); err == nil && unix.IoctlIfreq(fd, unix.TUNGETIFF, ifr) == nil {
 		options.Name = ifr.Name()
