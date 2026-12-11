@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -315,7 +316,7 @@ fun ServerSheet(
             }
             items(rows, key = { it.id }) { r ->
                 val cur = r.id == state.selected?.id
-                SwipeRow(s.t("ui-test-latency") + " · " + r.name, s.t("ui-share-server", "name" to r.name), { onTest(listOf(r), null) }, { onShare(r) }) { swipe ->
+                SwipeRow(r.name, s.t("ui-test-latency") + " · " + r.name, s.t("ui-share-server", "name" to r.name), !r.inert, { onTest(listOf(r), null) }, { onShare(r) }) { swipe, onLongPress ->
                 Row(
                     swipe.fillMaxWidth().heightIn(min = 56.dp)
                         // the selected server glows (a glow, not a tick)
@@ -324,7 +325,8 @@ fun ServerSheet(
                         .then(if (cur) Modifier.background(c.ok.copy(alpha = 0.08f)) else Modifier)
                         // a row that can't connect is greyed and says why; it is still editable
                         .semantics { selected = cur } // the glow's meaning, for screen readers
-                        .clickable(role = Role.Button, enabled = !r.inert) { onPick(r) }.padding(horizontal = 10.dp)
+                        // a long press opens the row's menu (the swipes' actions), also on a row that can't connect
+                        .combinedClickable(role = Role.Button, onLongClick = onLongPress) { if (!r.inert) onPick(r) }.padding(horizontal = 10.dp)
                         .graphicsLayer { alpha = if (r.inert) 0.55f else 1f },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -392,11 +394,15 @@ private fun LatencyResult(l: Latency, s: Strings) {
 
 /**
  * A server row that swipes: left (physical, in both directions of text) runs [onPing], right
- * runs [onShare]; the row springs back. Both are also accessibility actions (a swipe alone fails WCAG 2.5.7).
+ * runs [onShare]; the row springs back. Both are also accessibility actions (a swipe alone fails WCAG 2.5.7), and
+ * a long press (the second argument [content] gets) opens a menu with both, titled [name].
  */
 @Composable
-private fun SwipeRow(pingLabel: String, shareLabel: String, onPing: () -> Unit, onShare: () -> Unit, content: @Composable (Modifier) -> Unit) {
+private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPing: Boolean, onPing: () -> Unit, onShare: () -> Unit, content: @Composable (Modifier, () -> Unit) -> Unit) {
     val c = Foxy.colors
+    val s = LocalStrings.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    var menu by remember { mutableStateOf(false) }
     // a plain state, set synchronously per drag delta: launched snaps would land after (and cancel) the spring back
     var dx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val limit = with(LocalDensity.current) { 96.dp.toPx() }
@@ -418,7 +424,26 @@ private fun SwipeRow(pingLabel: String, shareLabel: String, onPing: () -> Unit, 
                     },
                 )
                 .semantics { customActions = listOf(CustomAccessibilityAction(pingLabel) { onPing(); true }, CustomAccessibilityAction(shareLabel) { onShare(); true }) },
-        )
+        ) { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); menu = true }
+        if (menu) FilterMenu(name, true, { menu = false }) {
+            ActionItem(Icon.Bolt, s.t("ui-test-latency"), canPing) { menu = false; onPing() }
+            ActionItem(Icon.Share, s.t("ui-share")) { menu = false; onShare() }
+        }
+    }
+}
+
+/** One action row of a [FilterMenu] (a server row's long-press menu): an icon and a label. */
+@Composable
+private fun ActionItem(icon: Icon, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FIcon(icon, Foxy.colors.fg2, 16.dp)
+        FText(label, 13.sp, FontWeight.Medium)
     }
 }
 
