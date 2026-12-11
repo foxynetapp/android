@@ -51,6 +51,10 @@ android {
         }
     }
 
+    // GitHub APKs store the native libs compressed (arm64 about 116 -> 50 MB); the installer unpacks them, which
+    // every Android 8+ does. Play's AAB keeps them uncompressed: Play compresses the download itself.
+    packaging { jniLibs { useLegacyPackaging = providers.gradleProperty("foxy.apks").isPresent } }
+
     buildTypes {
         release {
             if (keystoreProps != null) signingConfig = signingConfigs.getByName("upload")
