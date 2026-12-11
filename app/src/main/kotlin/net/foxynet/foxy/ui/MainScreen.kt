@@ -114,6 +114,24 @@ private const val BAR_AFTER_PX = 300f
 
 enum class MainState { Empty, Off, Connecting, On, Error }
 
+/** Outcome haptics (connected, a speed test's result): confirm, or reject for a failure. The system's haptics setting applies. */
+internal fun android.view.View.outcomeHaptic(ok: Boolean) {
+    performHapticFeedback(
+        if (android.os.Build.VERSION.SDK_INT >= 30) (if (ok) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.REJECT)
+        else android.view.HapticFeedbackConstants.LONG_PRESS,
+    )
+}
+
+/**
+ * Connected and a failed connect: the strongest haptic the View API has (LONG_PRESS, a heavy click). CONFIRM and
+ * REJECT are lighter, and some phones (MIUI) play nothing for them. A failure is two pulses. The system's
+ * haptics setting applies.
+ */
+internal fun android.view.View.connectionHaptic(ok: Boolean) {
+    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    if (!ok) postDelayed({ performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }, 150)
+}
+
 fun AppState.mainState(): MainState = when {
     empty -> MainState.Empty
     else -> when (session.conn) {
@@ -166,6 +184,18 @@ fun MainScreen(state: AppState, s: Strings, actions: MainActions, source: Modifi
     var problemH by remember { mutableIntStateOf(0) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val view = androidx.compose.ui.platform.LocalView.current
+    // connected, disconnected (or a connect that failed) is felt; not on first show, nor between Connecting steps
+    var lastSt by remember { mutableStateOf<MainState?>(null) }
+    LaunchedEffect(st) {
+        val prev = lastSt
+        lastSt = st
+        if (prev != null && prev != st) when (st) {
+            MainState.On -> view.connectionHaptic(true)
+            MainState.Error -> view.connectionHaptic(false)
+            MainState.Off -> if (prev == MainState.On || prev == MainState.Connecting) view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            else -> {}
+        }
+    }
     val navBar = WindowInsets.navigationBars.getBottom(density)
     // once the section is open the hint and its chevrons fade out, keeping their place (nothing moves); back at the top
     var hintShown by remember { mutableStateOf(true) }

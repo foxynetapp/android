@@ -161,6 +161,7 @@ internal fun SpeedSection(st: MainState, s: Strings, server: String?, actions: M
     var speed by remember { mutableStateOf<Speed>(Speed.Idle) }
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
+    val view = androidx.compose.ui.platform.LocalView.current
     val on = st == MainState.On
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(owner) {
@@ -192,8 +193,9 @@ internal fun SpeedSection(st: MainState, s: Strings, server: String?, actions: M
                 }
             }
             if (speed !is Speed.Running) return@launch
-            r.onSuccess { speed = Speed.Done(it, via, System.currentTimeMillis()) }
-                .logged("speed", "speed test").onFailure { if (it !is kotlinx.coroutines.CancellationException) speed = Speed.Failed(it.message) }
+            // the end of a test is felt: confirm for a result, reject for a failure (a cancel is silent)
+            r.onSuccess { speed = Speed.Done(it, via, System.currentTimeMillis()); view.outcomeHaptic(true) }
+                .logged("speed", "speed test").onFailure { if (it !is kotlinx.coroutines.CancellationException) { speed = Speed.Failed(it.message); view.outcomeHaptic(false) } }
         }
     }
     fun cancel() { job?.cancel(); job = null; speed = Speed.Idle }
