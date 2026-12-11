@@ -196,6 +196,8 @@ internal fun SpeedSection(st: MainState, s: Strings, server: String?, actions: M
         }
     }
     fun cancel() { job?.cancel(); job = null; speed = Speed.Idle }
+    // connecting, disconnecting or switching server makes a running test's numbers meaningless: stop it
+    LaunchedEffect(st, server) { if (speed is Speed.Running) cancel() }
 
     fun whenText(at: Long): String = when (val m = (System.currentTimeMillis() - at) / 60_000) {
         0L -> s.t("ui-speed-now")

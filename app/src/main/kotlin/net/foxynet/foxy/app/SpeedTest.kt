@@ -38,6 +38,9 @@ class SpeedTest(private val core: FoxyCore) {
 
     suspend fun run(progress: (SpeedPhase, Long) -> Unit): SpeedResult {
         val plan = json.parseToJsonElement(core.speedTestPlan()).jsonObject
+        // a cancel (disconnect, server switch, screen gone) also cuts the transfer in flight, not only the next one
+        val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+        fun request(url: String, upload: Long?, ua: String, timeout: Int, deadline: Long) = request(url, upload, ua, timeout, deadline) { job?.isActive != false }
         val target = plan["targets"]!!.jsonArray.first().jsonObject
         val ua = plan["user_agent"]!!.jsonPrimitive.content
         val timeout = plan["request_timeout_ms"]!!.jsonPrimitive.int
@@ -90,7 +93,7 @@ class SpeedTest(private val core: FoxyCore) {
     }
 
     /** One request; returns the bytes moved (partial when cut at [deadline]). */
-    private fun request(url: String, upload: Long?, ua: String, timeout: Int, deadline: Long): Long {
+    private fun request(url: String, upload: Long?, ua: String, timeout: Int, deadline: Long, active: () -> Boolean): Long {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout; c.readTimeout = timeout
         c.setRequestProperty("User-Agent", ua)
@@ -100,7 +103,7 @@ class SpeedTest(private val core: FoxyCore) {
             if (upload != null) {
                 c.doOutput = true; c.requestMethod = "POST"; c.setFixedLengthStreamingMode(upload)
                 c.outputStream.use { o ->
-                    while (moved < upload && System.currentTimeMillis() < deadline) {
+                    while (moved < upload && System.currentTimeMillis() < deadline && active()) {
                         val k = minOf(buf.size.toLong(), upload - moved).toInt(); o.write(buf, 0, k); moved += k
                     }
                 }
@@ -108,7 +111,7 @@ class SpeedTest(private val core: FoxyCore) {
                 return moved
             }
             c.inputStream.use { i ->
-                while (System.currentTimeMillis() < deadline) { val k = i.read(buf); if (k < 0) break; moved += k }
+                while (System.currentTimeMillis() < deadline && active()) { val k = i.read(buf); if (k < 0) break; moved += k }
             }
             return moved
         } finally {
