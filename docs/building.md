@@ -130,8 +130,8 @@ release workflow refuses a tag that doesn't match.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pushes to `main`, pull requests and manual dispatch (with an optional core
-ref):
+`.github/workflows/ci.yml` runs on pushes to `main` and manual dispatch (with an optional core ref); pull requests
+and other branches don't build. Tags run `release.yml`:
 
 1. Check out this repository and foxy-core (`CORE_REF`) side by side.
 2. Set up JDK 21, the NDK, Rust with the Android targets, cargo-ndk and Go (`.github/actions/toolchain`).
