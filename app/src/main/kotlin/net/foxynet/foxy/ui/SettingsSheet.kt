@@ -121,7 +121,7 @@ fun SettingsSheet(core: FoxyCore, onClose: () -> Unit, onLanguage: (String) -> U
                 Language(s) { doc = JsonObject((doc as? JsonObject).orEmpty() + ("language" to JsonPrimitive(it))); onLanguage(it) }
             }
             val shown = withoutShellDrawn(if (pages.isEmpty()) filter(f, query.trim(), s) else pageSections(pages.last()))
-            if (shown.isEmpty()) FText(s.t("ui-set-no-match"), 13.sp, color = c.muted, modifier = Modifier.padding(top = 14.dp))
+            if (shown.isEmpty()) FText(s.t("ui-set-no-match", "a" to s.t("ui-set-l3-ip"), "b" to s.t("ui-set-sing-box")), 13.sp, color = c.muted, modifier = Modifier.padding(top = 14.dp))
             FormSections(shown, doc, issues, host, { doc = it }, { pages.add(it) })
             if (pages.isEmpty() && query.isBlank()) AndroidRows(openPerApp, openNotices)
             if (pages.isEmpty()) {
@@ -169,6 +169,8 @@ private fun filter(sections: JsonArray, q: String, s: Strings): JsonArray {
         val fields = sec["fields"]!!.jsonArray.map { it.jsonObject }
         val matched = if (hit(sec["label"]?.jsonPrimitive?.content)) fields else fields.filter(::fieldHit)
         if (matched.isNotEmpty()) out += JsonObject(sec + mapOf("fields" to JsonArray(matched), "layout" to JsonPrimitive("Inline")))
+        // a page's own fields (Settings › Routing's) show inline when they match, not only the page's row
+        for (f in fields) if (f !in matched) ((f["kind"] as? JsonObject)?.get("Page") as? JsonArray)?.let { out.addAll(filter(it, q, s)) }
     }
     return JsonArray(out)
 }
