@@ -20,7 +20,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlin.coroutines.coroutineContext
 
 /** One server of a probe group (core's `ProbeTarget`): [method] null = nothing can measure it. */
-data class ProbeTarget(val id: Long, val method: String?, val tag: String?, val config: String?, val host: String, val port: Int, val note: String?)
+data class ProbeTarget(val id: Long, val method: String?, val tag: String?, val config: String?, val host: String, val port: Int, val note: String?, val hosts: List<String> = emptyList())
 
 /** A group of a probe run (core's `ProbeGroup`): `SingBox`, `Xray` (one instance, [config]), `AmneziaWg`, `Direct`. */
 data class ProbeGroup(val engine: String, val config: String?, val servers: List<ProbeTarget>)
@@ -31,7 +31,8 @@ fun parsePlan(text: String): List<ProbeGroup> = Json.parseToJsonElement(text).js
     fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
     ProbeGroup(o.str("engine")!!, o.str("config"), (o["servers"] as JsonArray).map { e ->
         val t = e.jsonObject
-        ProbeTarget(t["id"]!!.jsonPrimitive.longOrNull!!, t.str("method"), t.str("tag"), t.str("config"), t.str("host").orEmpty(), t["port"]?.jsonPrimitive?.intOrNull ?: 0, t.str("note"))
+        ProbeTarget(t["id"]!!.jsonPrimitive.longOrNull!!, t.str("method"), t.str("tag"), t.str("config"), t.str("host").orEmpty(), t["port"]?.jsonPrimitive?.intOrNull ?: 0, t.str("note"),
+            (t["hosts"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty())
     })
 }
 

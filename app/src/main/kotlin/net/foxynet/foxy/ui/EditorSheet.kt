@@ -67,7 +67,7 @@ private fun issuesOf(j: String): Map<String, String> = json.parseToJsonElement(j
  * `Page` sections, [Test] · issues · Save at the bottom. Unsaved edits are never dropped silently.
  */
 @Composable
-fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: String, doc: String) -> Latency, servers: (List<String>) -> List<Pair<Long, String>>, onClose: () -> Unit, onSaved: (Long) -> Unit) {
+fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: String, doc: String, group: Long) -> Latency, servers: (List<String>) -> List<Pair<Long, String>>, onClose: () -> Unit, onSaved: (Long) -> Unit) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -171,7 +171,7 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
                 BarButton(s.t(if (testing) "ui-ed-testing" else "ui-ed-test"), primary = false, enabled = !testing) {
                     testing = true; status = null
                     scope.launch {
-                        val r = runCatching { onTest(d.protocol, docText!!) }.onFailure { Log.i("latency", "editor test (${d.protocol}): failed: $it") }
+                        val r = runCatching { onTest(d.protocol, docText!!, d.group) }.onFailure { Log.i("latency", "editor test (${d.protocol}): failed: $it") }
                         testing = false
                         status = r.fold({ l ->
                             val ms = l.ms?.let { s.num(it.toString()) }

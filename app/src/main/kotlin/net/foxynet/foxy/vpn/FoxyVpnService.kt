@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import net.foxynet.foxy.app.ServerLookup
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -98,6 +99,8 @@ class FoxyVpnService : VpnService() {
     /** The bridge account in the slots core last generated with (`Slots.l3_bridge`). */
     @Volatile private var bridge: Engines.Bridge? = null
     @Volatile private var underlying: Network? = null
+    /** The last [slotsJson]'s answers (Settings › Server address lookup), for the userspace L3 clients. */
+    @Volatile private var serverIps: Map<String, List<String>> = emptyMap()
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var hosts: List<String> = emptyList()
     /** Set in onDestroy (under [lock]): a connect queued behind it must not start engines for a dead service. */
@@ -411,7 +414,8 @@ class FoxyVpnService : VpnService() {
         val p = Json.parseToJsonElement(profileJson).jsonObject
         val kind = p["kind"]?.jsonPrimitive?.content ?: "ikev2"
         val host = p["host"]!!.jsonPrimitive.content
-        fun resolve(): java.net.InetAddress = (underlying?.getAllByName(host) ?: java.net.InetAddress.getAllByName(host)).first()
+        fun resolve(): java.net.InetAddress = serverIps[host]?.firstOrNull()?.let { java.net.InetAddress.getByName(it) }
+            ?: (underlying?.getAllByName(host) ?: java.net.InetAddress.getAllByName(host)).first()
         fun str(k: String) = p[k]?.jsonPrimitive?.contentOrNull.orEmpty()
         if (kind == "ikev2" || kind == "l2tp") {
             val l2tp = kind == "l2tp"
@@ -833,12 +837,9 @@ class FoxyVpnService : VpnService() {
             put("tun_fd", if (net == null) JsonNull else JsonPrimitive(0))
             put("asset_dir", assetDir().path)
             putJsonObject("l3_bridge") { put("port", acct.port); put("user", acct.user); put("pass", acct.pass) }
-            putJsonObject("server_ips") {
-                for (h in hosts) {
-                    val ips = runCatching { net!!.getAllByName(h).mapNotNull { it.hostAddress } }.getOrDefault(emptyList())
-                    put(h, JsonArray(ips.map(::JsonPrimitive)))
-                }
-            }
+            val found = ServerLookup.resolve(app.core, net, hosts).also { serverIps = it.ips }
+            putJsonObject("server_ips") { for ((h, ips) in found.ips) put(h, JsonArray(ips.map(::JsonPrimitive))) }
+            put("server_dns_fell_back", found.fellBack)
         }.toString()
     }
 

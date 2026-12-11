@@ -11,6 +11,7 @@ import android.system.StructPollfd
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import net.foxynet.foxy.Log
@@ -42,7 +43,26 @@ private const val TAG = "latency"
  * through the engines with protected sockets, TCP connect and ICMP on the physical network.
  */
 class LatencyTester(private val ctx: Context, private val core: FoxyCore, private val url: () -> String) : ProbeIo {
-    override fun plan(ids: List<Long>, realDelay: Boolean): List<ProbeGroup> = parsePlan(core.probePlan(ids, realDelay))
+    override fun plan(ids: List<Long>, realDelay: Boolean): List<ProbeGroup> = pinned { core.probePlan(ids, realDelay, it) }
+
+    /** The last [pinned] answers: TCP, ICMP and AmneziaWG dial these too. */
+    @Volatile private var ips: Map<String, List<String>> = emptyMap()
+
+    /**
+     * A probe plan whose hosts (and the test URL's) resolve as a connect resolves them, by Settings › Server address
+     * lookup on the physical network: [plan] once with `{}` to learn the hosts, then again with their addresses.
+     */
+    fun pinned(plan: (String) -> String): List<ProbeGroup> {
+        val hosts = parsePlan(plan("{}")).flatMap { g -> g.servers.flatMap { it.hosts + it.host } } + listOfNotNull(runCatching { java.net.URL(url()).host }.getOrNull())
+        val found = ServerLookup.resolve(core, physical(), hosts).ips
+        // merged: a retry or a draft test mustn't drop the answers a running group still dials
+        synchronized(this) { ips = ips + found }
+        return parsePlan(plan(Json.encodeToString(found)))
+    }
+
+    /** [host]'s pinned address, else the physical network's DNS. */
+    private fun address(net: Network, host: String): java.net.InetAddress =
+        ips[host]?.firstOrNull()?.let { java.net.InetAddress.getByName(it) } ?: net.getByName(host)
 
     override fun batch(group: ProbeGroup, concurrency: Int, label: String): ProbeBatch {
         val h = Engines.measureBatch(group.engine, group.config!!, group.servers.mapNotNull { it.tag }, url(), concurrency, WARM_MS, FOLLOW_MS, label)
@@ -67,7 +87,8 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
         return conf.lines().joinToString("\n") { line ->
             val m = endpoint.find(line) ?: return@joinToString line
             val (head, host, port) = m.destructured
-            val ip = runCatching { net.getAllByName(host).let { a -> a.firstOrNull { it !is Inet6Address } ?: a.first() } }.getOrNull() ?: return@joinToString line
+            val all = ips[host]?.takeIf { it.isNotEmpty() }?.map { java.net.InetAddress.getByName(it) }
+            val ip = runCatching { (all ?: net.getAllByName(host).toList()).let { a -> a.firstOrNull { it !is Inet6Address } ?: a.first() } }.getOrNull() ?: return@joinToString line
             head + (if (ip is Inet6Address) "[${ip.hostAddress}]" else ip.hostAddress) + ":" + port
         }
     }
@@ -127,7 +148,7 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
         val net = physical() ?: return null
         return runCatching {
             net.socketFactory.createSocket().use { sock ->
-                val addr = net.getByName(host)
+                val addr = address(net, host)
                 val t = System.nanoTime()
                 sock.connect(InetSocketAddress(addr, port), timeoutMs.toInt())
                 (System.nanoTime() - t) / 1_000_000
@@ -140,7 +161,7 @@ class LatencyTester(private val ctx: Context, private val core: FoxyCore, privat
         if (host.isEmpty()) return null
         val net = physical() ?: return null
         return runCatching {
-            val addr = net.getByName(host)
+            val addr = address(net, host)
             val v6 = addr is Inet6Address
             val fd = Os.socket(if (v6) OsConstants.AF_INET6 else OsConstants.AF_INET, OsConstants.SOCK_DGRAM, if (v6) OsConstants.IPPROTO_ICMPV6 else OsConstants.IPPROTO_ICMP)
             try {

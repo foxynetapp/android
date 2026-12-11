@@ -394,11 +394,11 @@ class AppStore(private val app: FoxyApp) {
      * connect would use, else a TCP connect or ICMP echo), with a second try. Throws `FoxyException.Invalid` for
      * field issues.
      */
-    suspend fun testDraft(protocol: String, doc: String): Latency {
+    suspend fun testDraft(protocol: String, doc: String, group: Long): Latency {
         val conn = _state.value.session.conn
         if (conn is Conn.Disconnected || conn is Conn.Error) tester.usePhysicalNetwork()
         val draft = object : ProbeIo by tester {
-            override fun plan(ids: List<Long>, realDelay: Boolean) = parsePlan(core.probePlanDraft(protocol, doc, realDelay))
+            override fun plan(ids: List<Long>, realDelay: Boolean) = tester.pinned { core.probePlanDraft(protocol, doc, group, realDelay, it) }
         }
         var out: Latency? = null
         ProbeRunner(draft, { Log.i("latency", it) }, { "editor draft ($protocol)" }).run(listOf(0L), true, {}, { _, l -> out = l })
