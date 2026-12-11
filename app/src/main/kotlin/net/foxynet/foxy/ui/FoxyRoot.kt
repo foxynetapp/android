@@ -178,7 +178,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                                 if (live != null && live != server.id) store.connect(ctx) { consent.launch(it) }
                             }
                             "editor" -> editTarget?.let { t ->
-                                EditorSheet(app.core, t, { store.latencyUrl() }, { protos -> state.servers.values.flatten().filter { it.protocol in protos }.map { it.id to it.name } },
+                                EditorSheet(app.core, t, { p, doc -> store.testDraft(p, doc) }, { protos -> state.servers.values.flatten().filter { it.protocol in protos }.map { it.id to it.name } },
                                     onClose = { sheet = null }) { store.reload(); sheet = null }
                             }
                             "group" -> GroupSheet(app.core, groupTarget, state.servers[groupTarget]?.size ?: 0, state.usub[groupTarget], usubActions, { store.logout(it) }, onClose = { sheet = "servers" },

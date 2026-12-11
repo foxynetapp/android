@@ -21,7 +21,6 @@ internal interface EngineLib : Library {
     fun engine_l3_bridge_start(addrs: String, dns: String, mtu: Int, port: Int, user: String, pass: String): Long
     fun engine_l3_bridge_fd(handle: Long): Int
     fun engine_awg_bridge_start(uapi: ByteArray, n: Int, addrs: String, dns: String, mtu: Int, port: Int, user: String, pass: String): Long
-    fun engine_measure(kind: Int, cfg: ByteArray, n: Int, url: String, timeoutMs: Int, label: String): Long
     fun engine_probe(handle: Long, tag: String, url: String, timeoutMs: Int): Long
     fun engine_measure_batch(kind: Int, cfg: ByteArray, n: Int, tags: String, url: String, concurrency: Int, warmMs: Int, followMs: Int, label: String): Long
     fun engine_measure_next(handle: Long, waitMs: Int): Pointer
@@ -85,19 +84,6 @@ object Engines {
         val h = lib.engine_start(kind, bytes, bytes.size)
         if (h < 0) throw EngineException(lastError())
         return h
-    }
-
-    /**
-     * Real delay through an outbound-only engine config (`Probe` from core): the fastest of up to two follow-up
-     * GETs to [url] after a warm-up, in ms. Its sockets are protected, so it measures outside the tunnel. [label]
-     * names the server in the engine's log lines (sing-box; Xray has one log for the whole process).
-     */
-    fun measure(engine: String, config: String, url: String, timeoutMs: Int = 8000, label: String = "probe"): Long {
-        val kind = if (engine == "SingBox") SING_BOX else XRAY
-        val bytes = config.toByteArray()
-        val ms = lib.engine_measure(kind, bytes, bytes.size, url, timeoutMs, label)
-        if (ms < 0) throw EngineException(lastError())
-        return ms
     }
 
     /**

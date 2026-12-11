@@ -343,6 +343,22 @@ class AppStore(private val app: FoxyApp) {
         job.start()
     }
 
+    /**
+     * The editor's Test: an unsaved draft measured as a test-all measures a server (real delay on the engine a
+     * connect would use, else a TCP connect or ICMP echo), with a second try. Throws `FoxyException.Invalid` for
+     * field issues.
+     */
+    suspend fun testDraft(protocol: String, doc: String): Latency {
+        val conn = _state.value.session.conn
+        if (conn is Conn.Disconnected || conn is Conn.Error) tester.usePhysicalNetwork()
+        val draft = object : ProbeIo by tester {
+            override fun plan(ids: List<Long>, realDelay: Boolean) = parsePlan(core.probePlanDraft(protocol, doc, realDelay))
+        }
+        var out: Latency? = null
+        ProbeRunner(draft, { Log.i("latency", it) }, { "editor draft ($protocol)" }).run(listOf(0L), true, {}, { _, l -> out = l })
+        return out ?: Latency(null, "RealDelay")
+    }
+
     /** Stops every latency run (the sheet's Stop, a connect or a disconnect); results already in stay. */
     fun stopLatency() = runs.toList().forEach { it.cancel() }
 

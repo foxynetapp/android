@@ -22,7 +22,6 @@ import (
 	"unsafe"
 
 	box "github.com/sagernet/sing-box"
-	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	sjson "github.com/sagernet/sing/common/json"
@@ -94,7 +93,7 @@ func startXray(data []byte, probe bool) (*xcore.Instance, error) {
 	return xcore.StartInstance("json", data)
 }
 
-// Xray probes running now (engine_measure), for restoreXrayLog.
+// Xray probe instances running now (engine_measure_batch), for restoreXrayLog.
 var xrayProbes = map[*xcore.Instance]bool{}
 
 // restoreXrayLog hands Xray's log to a running tunnel, else to a running probe: Xray has one process-wide log
@@ -215,83 +214,9 @@ func engine_stop(h C.longlong) C.int {
 	return 0
 }
 
-// engine_measure starts an outbound-only instance (no inbounds, no listening ports), sends a warm-up HTTP
-// GET to url through it (Xray: its default outbound; sing-box: the outbound tagged "proxy") and up to two
-// more on the same connection, and returns the fastest follow-up in ms (pickDelay), or -1 (see
-// engine_last_error). timeoutMs bounds all requests together. The instance is closed before return. label names
-// the server in the probe's log lines.
-//
-//export engine_measure
-func engine_measure(kind C.int, cfg *C.char, n C.int, url *C.char, timeoutMs C.int, label *C.char) C.longlong {
-	defer fillStdio()
-	data := C.GoBytes(unsafe.Pointer(cfg), n)
-	target := C.GoString(url)
-	var dial func(ctx context.Context, addr string) (net.Conn, error)
-	switch kind {
-	case kindXray:
-		inst, err := startXray(data, true)
-		if err == nil {
-			mu.Lock()
-			xrayProbes[inst] = true
-			mu.Unlock()
-		}
-		restoreXrayLog()
-		if err != nil {
-			return fail(err)
-		}
-		defer func() {
-			mu.Lock()
-			delete(xrayProbes, inst)
-			mu.Unlock()
-			restoreXrayLog()
-			inst.Close()
-		}()
-		dial = func(ctx context.Context, addr string) (net.Conn, error) {
-			dest, err := xnet.ParseDestination("tcp:" + addr)
-			if err != nil {
-				return nil, err
-			}
-			return xcore.Dial(ctx, inst, dest)
-		}
-	case kindSingBox:
-		path, logged, err := labelled(C.GoString(label))
-		if err != nil {
-			return fail(err)
-		}
-		defer logged()
-		b, err := startSingBox(data, path)
-		if err != nil {
-			return fail(err)
-		}
-		defer b.Close()
-		// WireGuard, OpenVPN, Tailscale and the like are endpoints, not outbounds, since sing-box 1.11
-		var out adapter.Outbound
-		if o, ok := b.Outbound().Outbound("proxy"); ok {
-			out = o
-		} else if e, ok := b.Endpoint().Get("proxy"); ok {
-			out = e
-		} else {
-			return fail(fmt.Errorf("no outbound or endpoint tagged proxy"))
-		}
-		dial = func(ctx context.Context, addr string) (net.Conn, error) {
-			return out.DialContext(ctx, "tcp", M.ParseSocksaddr(addr))
-		}
-	default:
-		return fail(fmt.Errorf("unknown engine kind %d", kind))
-	}
-	// One deadline for the whole measurement, engine boot included
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
-	d, err := realDelay(ctx, dial, target, 0, 0)
-	if err != nil {
-		return fail(err)
-	}
-	return C.longlong(max(d.Milliseconds(), 1))
-}
-
 // realDelay times GETs to target over dial: a warm-up request (DNS, proxy and TLS handshakes), then follow-ups on
 // the same kept-alive proxied connection, which time the round trip through the server. warm bounds the warm-up
-// and follow each follow-up (0: ctx alone); a follow-up that fails or runs out leaves the warm-up's time.
+// and follow each follow-up; a follow-up that fails or runs out leaves the warm-up's time.
 func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) (net.Conn, error), target string, warm, follow time.Duration) (time.Duration, error) {
 	transport := &http.Transport{
 		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) },
@@ -318,13 +243,7 @@ func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) 
 		resp.Body.Close()
 		return d, nil
 	}
-	within := func(d time.Duration) (context.Context, context.CancelFunc) {
-		if d <= 0 {
-			return context.WithCancel(ctx)
-		}
-		return context.WithTimeout(ctx, d)
-	}
-	wctx, done := within(warm)
+	wctx, done := context.WithTimeout(ctx, warm)
 	defer done()
 	w, err := get(wctx)
 	// sing-box endpoints (WireGuard, OpenVPN) come up in the background after the box starts: wait for them
@@ -338,7 +257,7 @@ func realDelay(ctx context.Context, dial func(ctx context.Context, addr string) 
 	}
 	var fs []time.Duration
 	for range 2 {
-		fctx, done := within(follow)
+		fctx, done := context.WithTimeout(ctx, follow)
 		d, err := get(fctx)
 		done()
 		if err != nil {

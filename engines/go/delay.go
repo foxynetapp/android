@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-// pickDelay is the real delay engine_measure reports: the fastest follow-up request on the warmed-up
+// pickDelay is the real delay a probe reports: the fastest follow-up request on the warmed-up
 // connection, or the warm-up itself (which includes engine boot, DNS and handshakes) when none finished
 // before the deadline. An over-estimate ranks the server low, which is the safe direction.
 func pickDelay(warm time.Duration, follow []time.Duration) time.Duration {

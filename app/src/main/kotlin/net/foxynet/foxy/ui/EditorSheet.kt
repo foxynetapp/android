@@ -41,7 +41,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.foxynet.foxy.app.Group
 import net.foxynet.foxy.app.json
-import net.foxynet.foxy.engine.Engines
+import net.foxynet.foxy.app.Latency
 import net.foxynet.foxy.ui.theme.Foxy
 import uniffi.foxy.FoxyCore
 import uniffi.foxy.FoxyException
@@ -67,7 +67,7 @@ private fun issuesOf(j: String): Map<String, String> = json.parseToJsonElement(j
  * `Page` sections, [Test] · issues · Save at the bottom. Unsaved edits are never dropped silently.
  */
 @Composable
-fun EditorSheet(core: FoxyCore, target: EditTarget, latencyUrl: () -> String, servers: (List<String>) -> List<Pair<Long, String>>, onClose: () -> Unit, onSaved: (Long) -> Unit) {
+fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: String, doc: String) -> Latency, servers: (List<String>) -> List<Pair<Long, String>>, onClose: () -> Unit, onSaved: (Long) -> Unit) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -171,12 +171,17 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, latencyUrl: () -> String, se
                 BarButton(s.t(if (testing) "ui-ed-testing" else "ui-ed-test"), primary = false, enabled = !testing) {
                     testing = true; status = null
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) {
-                            runCatching { core.probeDraft(d.protocol, docText!!).let { p -> Engines.measure(p.engine, p.config, latencyUrl(), label = "editor test") } }
-                                .also { r -> Log.i("latency", "editor test (${d.protocol}): ${r.fold({ "$it ms" }, { "failed: $it" })}") }
-                        }
+                        val r = runCatching { onTest(d.protocol, docText!!) }.onFailure { Log.i("latency", "editor test (${d.protocol}): failed: $it") }
                         testing = false
-                        status = r.fold({ s.t("ui-ed-test-ok", "ms" to s.num(it.toString())) to false }, { e ->
+                        status = r.fold({ l ->
+                            val ms = l.ms?.let { s.num(it.toString()) }
+                            when {
+                                ms == null -> s.t("ui-ed-test-failed") to true
+                                // a TCP connect or ICMP echo only says the server answers
+                                l.method == "TcpConnect" || l.method == "Icmp" -> s.t("ui-lat-partial-a11y", "ms" to ms, "method" to s.t(if (l.method == "Icmp") "ui-lat-tag-icmp" else "ui-lat-tag-tcp")) to false
+                                else -> s.t("ui-ed-test-ok", "ms" to ms) to false
+                            }
+                        }, { e ->
                             if (e is FoxyException.Invalid) { issues = issuesOf(e.issuesJson); tried = true }
                             s.t("ui-ed-test-failed") to true
                         })
