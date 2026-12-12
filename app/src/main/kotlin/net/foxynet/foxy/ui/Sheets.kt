@@ -201,7 +201,7 @@ fun ServerSheet(
     state: AppState, s: Strings, initialTab: Long? = null, usub: UsubActions, loginBusy: Boolean,
     onClose: () -> Unit, onEdit: (Server) -> Unit, onGroup: (Long?) -> Unit, latMethod: String, latChosen: Boolean, onTest: (List<Server>, String?) -> Unit, onStopTest: () -> Unit,
     onAdd: () -> Unit, onUpdate: (Long) -> kotlinx.coroutines.Job, onShare: (Server) -> Unit, onShareGroup: (Group) -> Unit,
-    onDelete: (Server) -> Unit, onPick: (Server) -> Unit,
+    onDelete: (Server) -> Unit, onMove: (Server, Long) -> Unit, onPick: (Server) -> Unit,
 ) {
     val c = Foxy.colors
     val scope = rememberCoroutineScope()
@@ -216,6 +216,7 @@ fun ServerSheet(
     var tag by remember(tab) { mutableStateOf<String?>(null) }
     var updating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Server?>(null) }
+    var moving by remember { mutableStateOf<Server?>(null) }
     // fixed height: filtering must not shrink the sheet under the finger (as the log sheet)
     SheetFrame(s.t("ui-servers-title"), onClose, fixedHeight = 740.dp, trailing = {
         RoundButton(Icon.Plus, s.t("ui-add-label"), 44.dp, tint = c.fg2, iconSize = 20.dp) { onAdd() }
@@ -318,7 +319,8 @@ fun ServerSheet(
             items(rows, key = { it.id }) { r ->
                 val cur = r.id == state.selected?.id
                 SwipeRow(r.name, s.t("ui-test-latency") + " · " + r.name, s.t("ui-share-server", "name" to r.name), !r.inert, { onTest(listOf(r), null) }, { onShare(r) },
-                    { deleting = r }.takeIf { group?.subscription == false }) { swipe, onLongPress ->
+                    { deleting = r }.takeIf { group?.subscription == false },
+                    { moving = r }.takeIf { group?.subscription == false && state.groups.any { it.id != tab && !it.subscription } }) { swipe, onLongPress ->
                 Row(
                     swipe.fillMaxWidth().heightIn(min = 56.dp)
                         // the selected server glows (a glow, not a tick)
@@ -368,6 +370,28 @@ fun ServerSheet(
         }
     }
     deleting?.let { r -> DeleteServerDialog(r.name, { deleting = null }) { deleting = null; onDelete(r) } }
+    moving?.let { r -> MoveServerDialog(r.name, state.groups.filter { it.id != r.group && !it.subscription }, { moving = null }) { moving = null; onMove(r, it) } }
+}
+
+/** ui-act-move: the other user groups the server can go to (a subscription holds only its provider's servers). */
+@Composable
+private fun MoveServerDialog(name: String, groups: List<Group>, onCancel: () -> Unit, onMove: (Long) -> Unit) {
+    val c = Foxy.colors
+    val s = LocalStrings.current
+    val title = s.t("ui-act-move") + " · " + name
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Column(
+            Modifier.fillMaxWidth().glass(c, LocalHaze.current, GlassLevel.Strong, RoundedCornerShape(20.dp))
+                .background(c.bg.copy(alpha = 0.9f), RoundedCornerShape(20.dp)).padding(20.dp).semantics { paneTitle = title },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FText(title, 17.sp, FontWeight.SemiBold)
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                for (g in groups) MenuItem(g.name, false, lead = { FIcon(Icon.Folder, c.fg2, 16.dp) }) { onMove(g.id) }
+            }
+            BarButton(s.t("ui-cancel"), primary = false, modifier = Modifier.fillMaxWidth(), onClick = onCancel)
+        }
+    }
 }
 
 /** ui-delete-server-q, shaped like the group's delete dialog. */
@@ -417,10 +441,10 @@ private fun LatencyResult(l: Latency, s: Strings) {
 /**
  * A server row that swipes: left (physical, in both directions of text) runs [onPing], right
  * runs [onShare]; the row springs back. Both are also accessibility actions (a swipe alone fails WCAG 2.5.7), and
- * a long press (the second argument [content] gets) opens a menu with both, titled [name], plus Delete when [onDelete] is set.
+ * a long press (the second argument [content] gets) opens a menu with both, titled [name], plus Move and Delete when [onMove] / [onDelete] are set.
  */
 @Composable
-private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPing: Boolean, onPing: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, content: @Composable (Modifier, () -> Unit) -> Unit) {
+private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPing: Boolean, onPing: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onMove: (() -> Unit)?, content: @Composable (Modifier, () -> Unit) -> Unit) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -448,6 +472,7 @@ private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPin
                 .semantics {
                     customActions = listOfNotNull(
                         CustomAccessibilityAction(pingLabel) { onPing(); true }, CustomAccessibilityAction(shareLabel) { onShare(); true },
+                        onMove?.let { m -> CustomAccessibilityAction(s.t("ui-act-move") + " · " + name) { m(); true } },
                         onDelete?.let { d -> CustomAccessibilityAction(s.t("ui-act-delete") + " · " + name) { d(); true } },
                     )
                 },
@@ -455,6 +480,7 @@ private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPin
         if (menu) FilterMenu(name, true, { menu = false }) {
             ActionItem(Icon.Bolt, s.t("ui-test-latency"), canPing) { menu = false; onPing() }
             ActionItem(Icon.Share, s.t("ui-share")) { menu = false; onShare() }
+            onMove?.let { m -> ActionItem(Icon.Folder, s.t("ui-act-move")) { menu = false; m() } }
             onDelete?.let { d -> ActionItem(Icon.Trash, s.t("ui-act-delete"), tint = c.err) { menu = false; d() } }
         }
     }

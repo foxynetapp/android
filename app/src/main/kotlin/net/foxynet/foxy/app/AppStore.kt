@@ -459,6 +459,11 @@ class AppStore(private val app: FoxyApp) {
         reload()
     }
 
+    /** A server row's long-press › Move to group, between user groups; a session on it keeps running (same server id). */
+    fun moveServer(id: Long, to: Long) = io.launch {
+        runCatching { core.moveServer(id, to) }.logged("servers", "move")
+        reload()
+    }
     /** Ends the session if it runs on one of [ids], before they're deleted. An Error session needs nothing: its service is already gone. */
     fun endSessionUsing(ids: Collection<Long>) {
         val conn = _state.value.session.conn

@@ -169,7 +169,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             )
                             "servers" -> ServerSheet(state, s, groupTarget, usubActions, store.login.busy, onClose = { sheet = null }, onEdit = { editTarget = EditTarget.Existing(it.id); sheet = "editor" }, onGroup = { groupTarget = it; sheet = "group" }, latMethod = remember { store.latencyMethod() }, latChosen = remember { store.latencyChosen() }, onTest = { rows, m -> store.testLatency(rows, m) }, onStopTest = { store.stopLatency() },
                                 onAdd = { addStep = AddStep.Menu; sheet = "add" }, onUpdate = { store.refreshNow(it) }, onShare = { shareTarget = it; sheet = "share" },
-                                onShareGroup = { shareGroup = it; groupTarget = it.id; sheet = "groupshare" }, onDelete = { store.deleteServer(it.id) }) { server ->
+                                onShareGroup = { shareGroup = it; groupTarget = it.id; sheet = "groupshare" }, onDelete = { store.deleteServer(it.id) }, onMove = { sv, to -> store.moveServer(sv.id, to) }) { server ->
                                 val conn = state.session.conn
                                 val live = (conn as? Conn.Connected)?.server ?: (conn as? Conn.Connecting)?.server
                                 store.select(server); sheet = null
