@@ -169,7 +169,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             )
                             "servers" -> ServerSheet(state, s, groupTarget, usubActions, store.login.busy, onClose = { sheet = null }, onEdit = { editTarget = EditTarget.Existing(it.id); sheet = "editor" }, onGroup = { groupTarget = it; sheet = "group" }, latMethod = remember { store.latencyMethod() }, latChosen = remember { store.latencyChosen() }, onTest = { rows, m -> store.testLatency(rows, m) }, onStopTest = { store.stopLatency() },
                                 onAdd = { addStep = AddStep.Menu; sheet = "add" }, onUpdate = { store.refreshNow(it) }, onShare = { shareTarget = it; sheet = "share" },
-                                onShareGroup = { shareGroup = it; groupTarget = it.id; sheet = "groupshare" }) { server ->
+                                onShareGroup = { shareGroup = it; groupTarget = it.id; sheet = "groupshare" }, onDelete = { store.deleteServer(it.id) }) { server ->
                                 val conn = state.session.conn
                                 val live = (conn as? Conn.Connected)?.server ?: (conn as? Conn.Connecting)?.server
                                 store.select(server); sheet = null
@@ -182,7 +182,8 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                                     onClose = { sheet = null }) { store.reload(); sheet = null }
                             }
                             "group" -> GroupSheet(app.core, groupTarget, state.servers[groupTarget]?.size ?: 0, state.usub[groupTarget], usubActions, { store.logout(it) }, onClose = { sheet = "servers" },
-                                onRefresh = { store.refreshNow(it) }) { store.reload(); sheet = "servers" }
+                                onRefresh = { store.refreshNow(it) },
+                                onDeleting = { keep -> if (!keep) store.endSessionUsing(state.servers[groupTarget].orEmpty().map { it.id }) }) { store.reload(); sheet = "servers" }
                             "share" -> (shareTarget ?: state.selected)?.let { ShareSheet(app.core, it, onClose = { sheet = if (shareTarget != null) "servers" else null; shareTarget = null }) }
                             "groupshare" -> shareGroup?.let { g -> GroupShareSheet(app.core, g, state.servers[g.id]?.size ?: 0, onClose = { sheet = "servers"; shareGroup = null }) }
                             "log" -> LogSheet(logHosts, onClose = { sheet = null })

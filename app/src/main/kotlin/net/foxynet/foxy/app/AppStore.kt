@@ -452,6 +452,20 @@ class AppStore(private val app: FoxyApp) {
     /** "Moved to host" › Undo. */
     fun undoMove(group: Long) = io.launch { runCatching { core.undoMove(group, System.currentTimeMillis() / 1000) }.logged("usub", "undo move"); reload() }
 
+    /** A server row's long-press › Delete (servers outside a subscription), after its confirm. */
+    fun deleteServer(id: Long) = io.launch {
+        endSessionUsing(listOf(id))
+        runCatching { core.deleteServer(id) }.logged("servers", "delete")
+        reload()
+    }
+
+    /** Ends the session if it runs on one of [ids], before they're deleted. An Error session needs nothing: its service is already gone. */
+    fun endSessionUsing(ids: Collection<Long>) {
+        val conn = _state.value.session.conn
+        val id = (conn as? Conn.Connected)?.server ?: (conn as? Conn.Connecting)?.server ?: return
+        if (id in ids) FoxyVpnService.disconnect(app)
+    }
+
     fun dismissAnnouncement(group: Long, id: String) = io.launch { runCatching { core.dismissAnnouncement(group, id) }.logged("usub", "dismiss announcement"); reload() }
 
     fun select(server: Server) {

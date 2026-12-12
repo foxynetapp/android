@@ -194,14 +194,14 @@ fun SheetFrame(
 
 /**
  * The server picker: the group select with Edit and Update, the filter row, then the group's servers;
- * tapping one picks it, swiping it left tests its latency, right shares it.
+ * tapping one picks it, swiping it left tests its latency, right shares it; a long press also offers Delete outside a subscription.
  */
 @Composable
 fun ServerSheet(
     state: AppState, s: Strings, initialTab: Long? = null, usub: UsubActions, loginBusy: Boolean,
     onClose: () -> Unit, onEdit: (Server) -> Unit, onGroup: (Long?) -> Unit, latMethod: String, latChosen: Boolean, onTest: (List<Server>, String?) -> Unit, onStopTest: () -> Unit,
     onAdd: () -> Unit, onUpdate: (Long) -> kotlinx.coroutines.Job, onShare: (Server) -> Unit, onShareGroup: (Group) -> Unit,
-    onPick: (Server) -> Unit,
+    onDelete: (Server) -> Unit, onPick: (Server) -> Unit,
 ) {
     val c = Foxy.colors
     val scope = rememberCoroutineScope()
@@ -215,6 +215,7 @@ fun ServerSheet(
     var menu by remember { mutableStateOf<String?>(null) }
     var tag by remember(tab) { mutableStateOf<String?>(null) }
     var updating by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Server?>(null) }
     // fixed height: filtering must not shrink the sheet under the finger (as the log sheet)
     SheetFrame(s.t("ui-servers-title"), onClose, fixedHeight = 740.dp, trailing = {
         RoundButton(Icon.Plus, s.t("ui-add-label"), 44.dp, tint = c.fg2, iconSize = 20.dp) { onAdd() }
@@ -316,7 +317,8 @@ fun ServerSheet(
             }
             items(rows, key = { it.id }) { r ->
                 val cur = r.id == state.selected?.id
-                SwipeRow(r.name, s.t("ui-test-latency") + " · " + r.name, s.t("ui-share-server", "name" to r.name), !r.inert, { onTest(listOf(r), null) }, { onShare(r) }) { swipe, onLongPress ->
+                SwipeRow(r.name, s.t("ui-test-latency") + " · " + r.name, s.t("ui-share-server", "name" to r.name), !r.inert, { onTest(listOf(r), null) }, { onShare(r) },
+                    { deleting = r }.takeIf { group?.subscription == false }) { swipe, onLongPress ->
                 Row(
                     swipe.fillMaxWidth().heightIn(min = 56.dp)
                         // the selected server glows (a glow, not a tick)
@@ -365,6 +367,26 @@ fun ServerSheet(
             FText(s.t("ui-lat-partial-note"), 11.sp, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp))
         }
     }
+    deleting?.let { r -> DeleteServerDialog(r.name, { deleting = null }) { deleting = null; onDelete(r) } }
+}
+
+/** ui-delete-server-q, shaped like the group's delete dialog. */
+@Composable
+private fun DeleteServerDialog(name: String, onCancel: () -> Unit, onDelete: () -> Unit) {
+    val c = Foxy.colors
+    val s = LocalStrings.current
+    val q = s.t("ui-delete-server-q", "name" to name)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Column(
+            Modifier.fillMaxWidth().glass(c, LocalHaze.current, GlassLevel.Strong, RoundedCornerShape(20.dp))
+                .background(c.bg.copy(alpha = 0.9f), RoundedCornerShape(20.dp)).padding(20.dp).semantics { paneTitle = q },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FText(q, 17.sp, FontWeight.SemiBold)
+            DangerButton(s.t("ui-ed-delete"), onDelete)
+            BarButton(s.t("ui-cancel"), primary = false, modifier = Modifier.fillMaxWidth(), onClick = onCancel)
+        }
+    }
 }
 
 /** A TCP connect or ICMP echo that answered: the server is up, which says less than a request through it. */
@@ -395,10 +417,10 @@ private fun LatencyResult(l: Latency, s: Strings) {
 /**
  * A server row that swipes: left (physical, in both directions of text) runs [onPing], right
  * runs [onShare]; the row springs back. Both are also accessibility actions (a swipe alone fails WCAG 2.5.7), and
- * a long press (the second argument [content] gets) opens a menu with both, titled [name].
+ * a long press (the second argument [content] gets) opens a menu with both, titled [name], plus Delete when [onDelete] is set.
  */
 @Composable
-private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPing: Boolean, onPing: () -> Unit, onShare: () -> Unit, content: @Composable (Modifier, () -> Unit) -> Unit) {
+private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPing: Boolean, onPing: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, content: @Composable (Modifier, () -> Unit) -> Unit) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -423,18 +445,24 @@ private fun SwipeRow(name: String, pingLabel: String, shareLabel: String, canPin
                         androidx.compose.animation.core.animate(dx, 0f) { v, _ -> dx = v }
                     },
                 )
-                .semantics { customActions = listOf(CustomAccessibilityAction(pingLabel) { onPing(); true }, CustomAccessibilityAction(shareLabel) { onShare(); true }) },
+                .semantics {
+                    customActions = listOfNotNull(
+                        CustomAccessibilityAction(pingLabel) { onPing(); true }, CustomAccessibilityAction(shareLabel) { onShare(); true },
+                        onDelete?.let { d -> CustomAccessibilityAction(s.t("ui-act-delete") + " · " + name) { d(); true } },
+                    )
+                },
         ) { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); menu = true }
         if (menu) FilterMenu(name, true, { menu = false }) {
             ActionItem(Icon.Bolt, s.t("ui-test-latency"), canPing) { menu = false; onPing() }
             ActionItem(Icon.Share, s.t("ui-share")) { menu = false; onShare() }
+            onDelete?.let { d -> ActionItem(Icon.Trash, s.t("ui-act-delete"), tint = c.err) { menu = false; d() } }
         }
     }
 }
 
 /** One action row of a [FilterMenu] (a server row's long-press menu): an icon and a label. */
 @Composable
-private fun ActionItem(icon: Icon, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ActionItem(icon: Icon, label: String, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.5f)
@@ -442,8 +470,8 @@ private fun ActionItem(icon: Icon, label: String, enabled: Boolean = true, onCli
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FIcon(icon, Foxy.colors.fg2, 16.dp)
-        FText(label, 13.sp, FontWeight.Medium)
+        FIcon(icon, tint ?: Foxy.colors.fg2, 16.dp)
+        FText(label, 13.sp, FontWeight.Medium, color = tint ?: Foxy.colors.fg)
     }
 }
 

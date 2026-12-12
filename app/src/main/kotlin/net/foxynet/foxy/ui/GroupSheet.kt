@@ -62,7 +62,7 @@ import uniffi.foxy.FoxyCore
 @Composable
 fun GroupSheet(
     core: FoxyCore, id: Long?, servers: Int, usub: net.foxynet.foxy.app.UsubView?, usubActions: UsubActions, onLogout: (Long) -> Unit,
-    onClose: () -> Unit, onRefresh: (Long) -> kotlinx.coroutines.Job, onSaved: () -> Unit,
+    onClose: () -> Unit, onRefresh: (Long) -> kotlinx.coroutines.Job, onDeleting: (keep: Boolean) -> Unit, onSaved: () -> Unit,
 ) {
     val c = Foxy.colors
     val s = LocalStrings.current
@@ -185,6 +185,7 @@ fun GroupSheet(
         val assets = java.io.File(androidx.compose.ui.platform.LocalContext.current.filesDir, "assets")
         DeleteGroupDialog(name, servers, sub != null, onCancel = { deleting = false }) { keep ->
             scope.launch {
+                onDeleting(keep)
                 withContext(Dispatchers.IO) { runCatching { core.deleteGroup(id, keep); net.foxynet.foxy.vpn.Geo.prune(core, assets) }.logged("groups", "delete") }.fold({ onSaved() }, { error = it.message; deleting = false })
             }
         }
@@ -226,7 +227,7 @@ private fun DeleteGroupDialog(name: String, n: Int, subscription: Boolean, onCan
 
 /** A destructive action: red text on the flat surface (never the primary style). */
 @Composable
-private fun DangerButton(text: String, onClick: () -> Unit) {
+internal fun DangerButton(text: String, onClick: () -> Unit) {
     val c = Foxy.colors
     val shape = RoundedCornerShape(14.dp)
     androidx.compose.foundation.layout.Box(
