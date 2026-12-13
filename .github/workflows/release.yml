@@ -9,7 +9,7 @@ permissions:
 
 env:
   # The foxy-core release this app is built against (github.com/foxynetapp/core).
-  CORE_REF: v0.1.6-beta
+  CORE_REF: v1.0.0
   NDK_VERSION: 30.0.16248370
 
 jobs:

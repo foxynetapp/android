@@ -23,7 +23,7 @@ android {
         minSdk = 26
         targetSdk = 36
         // Reproducible versioning: versionName from gradle.properties, versionCode = major*10000 + minor*100 + patch.
-        val v = (providers.gradleProperty("foxy.version").orNull ?: "0.1.0").split('.').map { it.toInt() }
+        val v = (providers.gradleProperty("foxy.version").orNull ?: "1.0.0").split('.').map { it.toInt() }
         versionCode = v[0] * 10000 + v[1] * 100 + v[2]
         versionName = v.joinToString(".")
         ndk { abiFilters += abiList }
