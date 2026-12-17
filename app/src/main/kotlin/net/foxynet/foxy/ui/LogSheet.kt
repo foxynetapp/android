@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -43,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.withContext
 import net.foxynet.foxy.ui.theme.Foxy
@@ -98,13 +102,19 @@ fun LogSheet(hosts: List<String>, onClose: () -> Unit) {
     var paused by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
     var cleared by remember { mutableStateOf(false) }
+    var clearError by remember { mutableStateOf<String?>(null) }
+    var clears by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
     val tail = remember { LogTail() }
     val list = rememberLazyListState()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(paused) {
         // polls only while the log is on screen (the VPN keeps the process alive in the background)
         if (!paused) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { while (true) {
+            val at = clears
             val add = withContext(Dispatchers.IO) { tail.read() }
+            // read before a Clear finished: those lines are gone
+            if (at != clears) continue
             // the level sits right after the 24-character stamp (Log's line format)
             var n = lines.lastOrNull()?.n ?: 0
             if (add.isNotEmpty()) lines.addAll(add.map { LogLine(++n, it.drop(25).take(5).trim(), it) })
@@ -123,7 +133,14 @@ fun LogSheet(hosts: List<String>, onClose: () -> Unit) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(0 to "ui-log-all", 1 to "ui-log-info-up", 2 to "ui-log-warn-up", 3 to "ui-log-errors").forEach { (r, k) -> Chip(s.t(k), min == r) { min = r } }
             }
-            RoundButton(Icon.Clear, s.t("ui-log-clear"), 48.dp, tint = c.muted, iconSize = 18.dp) { lines.clear(); cleared = true }
+            RoundButton(Icon.Clear, s.t("ui-log-clear"), 48.dp, tint = c.muted, iconSize = 18.dp) {
+                // Clear deletes the log itself, so a reopened sheet and the export start here too
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { runCatching { Log.clear() } }
+                    r.onSuccess { clears++; lines.clear(); cleared = true; clearError = null }
+                    r.onFailure { Log.e("log", "clearing the log failed", it); clearError = s.t("ui-log-clear-fail", "error" to it.toString()) }
+                }
+            }
             RoundButton(if (paused) Icon.Play else Icon.Pause, s.t("ui-log-pause"), 48.dp, tint = if (paused) c.fg else c.muted, iconSize = 18.dp) { paused = !paused }
             RoundButton(Icon.Follow, s.t("ui-log-follow"), 48.dp, tint = if (follow) c.fg else c.muted, iconSize = 18.dp) { follow = !follow }
         }
@@ -150,6 +167,7 @@ fun LogSheet(hosts: List<String>, onClose: () -> Unit) {
                     Modifier.fillMaxSize().padding(12.dp).clip(RoundedCornerShape(12.dp)).background(c.field).padding(10.dp).semantics { },
                     state = list,
                 ) {
+                    clearError?.let { e -> item { FText(e, 12.sp, color = c.err, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) } }
                     if (shown.isEmpty()) item { FText(s.t(if (cleared) "ui-log-cleared" else "ui-log-nothing"), 12.sp, color = c.muted) }
                     items(shown, key = { it.n }) { l ->
                         val col = when (l.level) { "ERROR" -> c.err; "WARN" -> c.warn; else -> c.fg2 }
