@@ -408,17 +408,18 @@ private fun GeoDownloads(urls: List<String>, state: Map<String, net.foxynet.foxy
         GeoBar(file, mono = true, if (st is net.foxynet.foxy.app.GeoDl.Failed) "" else label, fraction ?: 0f,
             if (st is net.foxynet.foxy.app.GeoDl.Failed) c.err else FoxyColors.ConnectedBorder)
     }
-    // the rule sets converted from the files once they are in (after Add)
-    if (added) {
-        val p = processing
-        val label = when {
-            p == null -> s.t("ui-geo-done")
-            p.second < 0 -> s.t("ui-geo-waiting")
-            else -> s.num("${p.first}/${p.second}")
-        }
-        val fraction = when { p == null -> 1f; p.second <= 0 -> 0f; else -> p.first.toFloat() / p.second }
-        GeoBar(s.t("ui-geo-processing"), mono = false, label, fraction, FoxyColors.ConnectedBorder)
+    // the rule sets converted from the files once they are in after Add: listed from the start, "Waiting" till then
+    // idle counts as done only once every file is in (a failed download leaves it waiting)
+    val p = processing
+    val allIn = urls.all { state[it] == net.foxynet.foxy.app.GeoDl.Done || state[it] == net.foxynet.foxy.app.GeoDl.Fetched }
+    val label = when {
+        !added -> s.t("ui-geo-waiting")
+        p == null -> if (allIn) s.t("ui-geo-done") else s.t("ui-geo-waiting")
+        p.second < 0 -> s.t("ui-geo-waiting")
+        else -> s.num("${p.first}/${p.second}")
     }
+    val fraction = when { !added -> 0f; p == null -> if (allIn) 1f else 0f; p.second <= 0 -> 0f; else -> p.first.toFloat() / p.second }
+    GeoBar(s.t("ui-geo-processing"), mono = false, label, fraction, FoxyColors.ConnectedBorder)
     failure?.let { (file, why) ->
         FText(s.t("ui-geo-failed", "file" to file, "why" to why), 12.sp, color = c.err, lineHeight = 17.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
         if (added) FText(s.t("ui-geo-default-note"), 12.sp, color = c.muted, lineHeight = 17.sp)
