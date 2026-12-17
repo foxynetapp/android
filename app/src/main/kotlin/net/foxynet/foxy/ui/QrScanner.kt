@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,10 +48,11 @@ import java.util.concurrent.Executors
 /**
  * Add › Scan a QR code: the camera (CameraX) with ZXing decoding on device ("Scanned on this device only"); no
  * Play Services. The camera runs only while this step is on screen (it is bound to the lifecycle and unbound
- * when the step goes away), and frames are dropped while one is being decoded (battery).
+ * when the step goes away), and frames are dropped while one is being decoded (battery). While not [active] the
+ * camera keeps running but nothing is decoded.
  */
 @Composable
-fun QrScanner(onText: (String) -> Unit, toPaste: (() -> Unit)? = null) {
+fun QrScanner(onText: (String) -> Unit, active: Boolean = true, toPaste: (() -> Unit)? = null) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val ctx = LocalContext.current
@@ -62,6 +64,7 @@ fun QrScanner(onText: (String) -> Unit, toPaste: (() -> Unit)? = null) {
             val owner = LocalLifecycleOwner.current
             val executor = remember { Executors.newSingleThreadExecutor() }
             var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+            val decoding by rememberUpdatedState(active) // the analyzer below is set up once
             DisposableEffect(Unit) { onDispose { provider?.unbindAll(); executor.shutdown() } }
             AndroidView(
                 factory = { context ->
@@ -77,7 +80,7 @@ fun QrScanner(onText: (String) -> Unit, toPaste: (() -> Unit)? = null) {
                         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                         analysis.setAnalyzer(executor) { img ->
                             img.use {
-                                if (done) return@use
+                                if (done || !decoding) return@use
                                 val y = it.planes[0]
                                 val bytes = ByteArray(y.buffer.remaining()).also { b -> y.buffer.get(b) }
                                 val src = PlanarYUVLuminanceSource(bytes, y.rowStride, it.height, 0, 0, it.width, it.height, false)

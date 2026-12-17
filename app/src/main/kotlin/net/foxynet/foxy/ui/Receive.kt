@@ -177,7 +177,6 @@ private sealed interface Tx {
     data object Pick : Tx
     data object NotCode : Tx
     data class Confirm(val to: ShareScanned) : Tx
-    data object Sending : Tx
     /** A typed code that didn't go: [why] is the message's string id. */
     data class NotFound(val why: String) : Tx
     data object Sent : Tx
@@ -200,10 +199,12 @@ fun ColumnScope.SendToDevice(text: String?, name: String, onDone: () -> Unit, sc
     var what by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<Int?>(null) }
+    /** A send is running; the page it started from stays until the outcome replaces it. */
+    var sending by remember { mutableStateOf(false) }
     var step by remember { mutableStateOf<Tx>(scanned?.let { q -> shareScanned(q)?.let { Tx.Confirm(it) } ?: Tx.NotCode } ?: Tx.Pick) }
     val payload = (text ?: what).trim()
     val tooLong = payload.isNotEmpty() && !shareFits(payload)
-    val looking = step == Tx.Pick || step is Tx.NotFound || step == Tx.NotCode
+    val looking = !sending && (step == Tx.Pick || step is Tx.NotFound || step == Tx.NotCode)
     // "1 Foxy device waiting on this Wi-Fi": probe every few seconds while the code can be typed
     LaunchedEffect(looking) {
         while (looking && isActive) {
@@ -212,16 +213,18 @@ fun ColumnScope.SendToDevice(text: String?, name: String, onDone: () -> Unit, sc
         }
     }
     fun sendTo(to: ShareScanned) {
-        step = Tx.Sending
+        if (sending) return
+        sending = true
         scope.launch {
             val o = withContext(Dispatchers.IO) { sender.sendTo(InetSocketAddress(to.host, to.port.toInt()), to.code, payload) }
             step = if (o == SendOutcome.Sent) Tx.Sent else Tx.Failed(to, unconfirmed = o == SendOutcome.Unconfirmed)
+            sending = false
         }
     }
     fun sendTyped() {
         val digits = shareCode(code) ?: return
-        if (payload.isEmpty() || tooLong) return
-        step = Tx.Sending
+        if (payload.isEmpty() || tooLong || sending) return
+        sending = true
         scope.launch {
             step = when (withContext(Dispatchers.IO) { sender.sendTyped(digits, payload) }) {
                 SendOutcome.Sent -> Tx.Sent
@@ -230,13 +233,14 @@ fun ColumnScope.SendToDevice(text: String?, name: String, onDone: () -> Unit, sc
                 SendOutcome.Unreachable -> Tx.NotFound("ui-tx-failed")
                 SendOutcome.NoDevice -> Tx.NotFound("ui-tx-none")
             }
+            sending = false
         }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (tooLong && (step == Tx.Pick || step is Tx.NotFound || step is Tx.Confirm))
             FText(s.t("ui-tx-too-long"), 13.sp, FontWeight.SemiBold, color = c.err, lineHeight = 18.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         when (val st = step) {
-            Tx.Pick, Tx.NotCode, is Tx.NotFound, Tx.Sending -> {
+            Tx.Pick, Tx.NotCode, is Tx.NotFound -> {
                 if (text == null) {
                     FText(s.t("ui-tx-what"), 12.sp, FontWeight.SemiBold, color = c.fg2)
                     BasicTextField(
@@ -252,8 +256,9 @@ fun ColumnScope.SendToDevice(text: String?, name: String, onDone: () -> Unit, sc
                 FText(s.t("ui-tx-how"), 13.sp, color = c.fg2, lineHeight = 19.sp)
                 if (st == Tx.NotCode) FText(s.t("ui-tx-not-code"), 13.sp, FontWeight.SemiBold, color = c.err, lineHeight = 18.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                else if (st != Tx.Sending) QrScanner(onText = { q -> step = shareScanned(q)?.let { Tx.Confirm(it) } ?: Tx.NotCode })
-                CodeCard(code, { code = it; if (step is Tx.NotFound) step = Tx.Pick }, found, st, ready = shareCode(code) != null && payload.isNotEmpty() && !tooLong, onGo = ::sendTyped)
+                // kept while a typed code sends, so the camera doesn't stop and restart around it
+                else QrScanner(onText = { q -> step = shareScanned(q)?.let { Tx.Confirm(it) } ?: Tx.NotCode }, active = !sending)
+                CodeCard(code, { code = it; if (step is Tx.NotFound) step = Tx.Pick }, found, st, sending, ready = shareCode(code) != null && payload.isNotEmpty() && !tooLong, onGo = ::sendTyped)
                 FText(s.t("ui-tx-sealed"), 12.sp, color = c.muted, lineHeight = 17.sp)
             }
             is Tx.Confirm -> {
@@ -292,19 +297,19 @@ fun ColumnScope.SendToDevice(text: String?, name: String, onDone: () -> Unit, sc
         else -> null
     }
     if (bar != null) ActionBar {
-        BarButton(bar.first.first, primary = false, modifier = Modifier.weight(1f), onClick = bar.first.second)
-        BarButton(bar.second.first, primary = true, modifier = Modifier.weight(1f), onClick = bar.second.second)
+        BarButton(bar.first.first, primary = false, enabled = !sending, modifier = Modifier.weight(1f), onClick = bar.first.second)
+        BarButton(if (sending) s.t("ui-tx-sending") else bar.second.first, primary = true, enabled = !sending, modifier = Modifier.weight(1f), onClick = bar.second.second)
     }
 }
 
 /** "Or type the code from the other device": 8 digits, a send arrow, and what the search found. */
 @Composable
-private fun CodeCard(code: String, onCode: (String) -> Unit, found: Int?, st: Tx, ready: Boolean, onGo: () -> Unit) {
+private fun CodeCard(code: String, onCode: (String) -> Unit, found: Int?, st: Tx, sending: Boolean, ready: Boolean, onGo: () -> Unit) {
     val c = Foxy.colors
     val s = LocalStrings.current
     val label = s.t("ui-tx-code-or")
     val digits = code.count { it.isDigit() }.coerceAtMost(8)
-    val notFound = st is Tx.NotFound
+    val notFound = st is Tx.NotFound && !sending
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.field).border(1.dp, c.fieldBorder, RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -326,14 +331,14 @@ private fun CodeCard(code: String, onCode: (String) -> Unit, found: Int?, st: Tx
             )
             val go = s.t("ui-tx-send")
             Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(if (ready) c.fg else c.field)
-                .clickable(enabled = ready && st != Tx.Sending, onClick = onGo)
-                .semantics { role = Role.Button; contentDescription = go; if (!ready) disabled() }, contentAlignment = Alignment.Center) {
+                .clickable(enabled = ready && !sending, onClick = onGo)
+                .semantics { role = Role.Button; contentDescription = go; if (!ready || sending) disabled() }, contentAlignment = Alignment.Center) {
                 FIcon(if (s.rtl) Icon.ChevronLeft else Icon.ChevronRight, if (ready) c.bg else c.muted, 20.dp)
             }
         }
         val (status, dot) = when {
+            sending -> s.t("ui-tx-sending") to c.muted
             st is Tx.NotFound -> s.t(st.why) to c.err
-            st == Tx.Sending -> s.t("ui-tx-sending") to c.muted
             found == null -> s.t("ui-tx-searching") to c.muted
             found == 0 -> s.t("ui-tx-none") to c.muted
             else -> s.t("ui-tx-found", "count" to found.toString()) to FoxyColors.ConnectedBorder
