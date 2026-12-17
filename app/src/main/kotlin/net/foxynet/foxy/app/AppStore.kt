@@ -78,7 +78,7 @@ sealed interface Conn {
     data class Error(val message: String, val server: Long?) : Conn
 }
 
-data class Session(val conn: Conn = Conn.Disconnected, val up: Long = 0, val down: Long = 0, val notices: List<String> = emptyList())
+data class Session(val conn: Conn = Conn.Disconnected, val up: Long = 0, val down: Long = 0, val notices: List<String> = emptyList(), val trafficMode: String? = null)
 
 data class AppState(
     val groups: List<Group> = emptyList(),
@@ -532,7 +532,8 @@ class AppStore(private val app: FoxyApp) {
             else -> Conn.Disconnected
         }
         val notices = (o["notices"] as? kotlinx.serialization.json.JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
-        return Session(conn, o["up_bytes"]?.jsonPrimitive?.longOrNull ?: 0, o["down_bytes"]?.jsonPrimitive?.longOrNull ?: 0, notices)
+        return Session(conn, o["up_bytes"]?.jsonPrimitive?.longOrNull ?: 0, o["down_bytes"]?.jsonPrimitive?.longOrNull ?: 0, notices,
+            o["traffic_mode"]?.jsonPrimitive?.contentOrNull)
     }
 }
 
