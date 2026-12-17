@@ -8,7 +8,7 @@ a pure Rust core that owns the data model, parsing, settings, config generation 
 machine. The engines (Xray-core, sing-box, amneziawg-go, strongSwan) run in-process inside Android's
 `VpnService`.
 
-> Status: **1.1.0**.
+> Status: **1.2.0**.
 
 ## Features
 
