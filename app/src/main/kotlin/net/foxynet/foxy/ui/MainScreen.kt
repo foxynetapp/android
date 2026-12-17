@@ -383,7 +383,7 @@ private fun Hero(st: MainState, l: Look, state: AppState, s: Strings, actions: M
             ) { st ->
             when (st) {
                 MainState.Empty -> Column(
-                    Modifier.size(120.dp).dropShadow(CircleShape, Shadow(18.dp, c.glow)).clip(CircleShape)
+                    Modifier.size(120.dp).dropShadow(CircleShape, Shadow(18.dp, c.glow)).clip(CircleShape).background(c.surface2)
                         .border(1.5.dp, c.muted, CircleShape).clickable(role = Role.Button) { actions.openAdd() },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
