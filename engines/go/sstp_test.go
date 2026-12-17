@@ -23,9 +23,13 @@ import (
 )
 
 func testCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
+	return testCertUntil(t, time.Now().Add(time.Hour))
+}
+
+func testCertUntil(t *testing.T, notAfter time.Time) (tls.Certificate, *x509.CertPool) {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "vpn.test"}, DNSNames: []string{"vpn.test"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+		NotBefore: notAfter.Add(-2 * time.Hour), NotAfter: notAfter}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +240,22 @@ func TestSSTPRejectsUntrustedCert(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _, err := dialSSTP(ctx, func(context.Context) (net.Conn, error) { return cl, nil }, "vpn.test", "a", "b", "mschapv2")
-	if err == nil || !strings.Contains(err.Error(), "TLS") {
+	if err == nil || !strings.HasPrefix(err.Error(), "server certificate: ") || !strings.Contains(err.Error(), "unknown authority") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestSSTPNamesAnExpiredCert(t *testing.T) {
+	cert, pool := testCertUntil(t, time.Now().Add(-time.Hour))
+	sstpRoots = pool
+	defer func() { sstpRoots = nil }()
+	cl, sv := net.Pipe()
+	srv := tls.Server(sv, &tls.Config{Certificates: []tls.Certificate{cert}})
+	go srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := dialSSTP(ctx, func(context.Context) (net.Conn, error) { return cl, nil }, "vpn.test", "a", "b", "mschapv2")
+	if err == nil || !strings.HasPrefix(err.Error(), "server certificate: ") || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("err %v", err)
 	}
 }

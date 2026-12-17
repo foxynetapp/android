@@ -476,6 +476,7 @@ class FoxyVpnService : VpnService() {
                 // the engine's dial/TLS errors mean the server wasn't reached; auth and config failures are EngineStart
                 val kind = when {
                     e is java.net.UnknownHostException -> "DnsFailed"
+                    m.startsWith("server certificate:") -> "ServerCertificate"
                     m.startsWith("dial ") || "i/o timeout" in m || "connection refused" in m || "TLS with" in m -> "Unreachable"
                     else -> "EngineStart"
                 }
