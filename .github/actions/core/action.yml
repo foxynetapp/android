@@ -1,0 +1,21 @@
+name: foxy-core release
+description: Downloads a foxy-core release's Android build (libfoxy.so + Kotlin bindings) and points CORE_DIST at it.
+inputs:
+  ref:
+    description: foxy-core release tag
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REF: ${{ inputs.ref }}
+      run: |
+        d="$RUNNER_TEMP/foxy-core-dl"
+        mkdir -p "$d" && cd "$d"
+        gh release download "$REF" --repo foxynetapp/core --pattern 'foxy-core-*-android.tar.gz' --pattern SHA256SUMS
+        sha256sum -c SHA256SUMS
+        tar -xzf foxy-core-*-android.tar.gz -C "$RUNNER_TEMP"
+        test -f "$RUNNER_TEMP/foxy-core/jniLibs/arm64-v8a/libfoxy.so" -a -f "$RUNNER_TEMP/foxy-core/jniLibs/x86_64/libfoxy.so"
+        echo "CORE_DIST=$RUNNER_TEMP/foxy-core" >> "$GITHUB_ENV"

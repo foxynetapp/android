@@ -1,6 +1,9 @@
 name: Foxy Android toolchain
 description: JDK, Android NDK, Rust with the Android targets and cargo-ndk, and Go for the engines.
 inputs:
+  rust:
+    description: "'false' without Rust (the app takes a foxy-core release's build, see the core action)"
+    default: 'true'
   ndk-version:
     description: Android NDK version (must match ndkVersion in app/build.gradle.kts)
     required: true
@@ -18,15 +21,18 @@ runs:
         echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${{ inputs.ndk-version }}" > /dev/null
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${{ inputs.ndk-version }}" >> "$GITHUB_ENV"
         echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-    - uses: dtolnay/rust-toolchain@stable
+    - if: inputs.rust == 'true'
+      uses: dtolnay/rust-toolchain@stable
       with:
         targets: aarch64-linux-android,x86_64-linux-android
-    - uses: Swatinem/rust-cache@v2
+    - if: inputs.rust == 'true'
+      uses: Swatinem/rust-cache@v2
       with:
         workspaces: core
-    - name: cargo-ndk
-      shell: bash
-      run: cargo install cargo-ndk --locked
+    - if: inputs.rust == 'true'
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-ndk
     - uses: actions/setup-go@v5
       with:
         go-version-file: android/engines/go/go.mod

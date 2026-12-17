@@ -1,0 +1,25 @@
+name: IKEv2 / L2TP engine
+description: strongSwan + OpenSSL into android/engines/ike/out, cached on the engine's sources. Run after the toolchain action.
+inputs:
+  ndk-version:
+    description: Android NDK version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      id: cache
+      with:
+        path: android/engines/ike/out
+        key: ike-${{ runner.os }}-${{ inputs.ndk-version }}-${{ hashFiles('android/engines/ike/**') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: android
+      run: |
+        git clone --quiet https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+        # the vcpkg tool at the manifest's baseline
+        git -C "$RUNNER_TEMP/vcpkg" checkout --quiet "$(jq -r '."builtin-baseline"' engines/ike/vcpkg.json)"
+        "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+        VCPKG_ROOT="$RUNNER_TEMP/vcpkg" ./engines/ike/build.sh
+    - shell: bash
+      run: test -f android/engines/ike/out/arm64-v8a/libfoxyike.so -a -f android/engines/ike/out/x86_64/libfoxyike.so
