@@ -29,7 +29,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: android
-      - uses: actions/checkout@v4
+      # a core_ref (branch, commit) is built from source; else the core release's own Android build
+      - if: inputs.core_ref
+        uses: actions/checkout@v4
         with:
           repository: foxynetapp/core
           ref: ${{ env.CORE_REF }}
@@ -37,11 +39,19 @@ jobs:
       - uses: ./android/.github/actions/toolchain
         with:
           ndk-version: ${{ env.NDK_VERSION }}
+          rust: ${{ inputs.core_ref && 'true' || 'false' }}
+      - if: ${{ !inputs.core_ref }}
+        uses: ./android/.github/actions/core
+        with:
+          ref: ${{ env.CORE_REF }}
+      - uses: ./android/.github/actions/ike
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
       - name: Default geo files (Xray-core's own)
         run: ./android/engines/geo/fetch.sh
       - name: Build and test
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+        run: ./gradlew --no-daemon ${CORE_DIST:+-Pfoxy.coreDist=$CORE_DIST} :app:assembleDebug :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
           name: foxy-debug-apk

@@ -19,14 +19,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: android
-      - uses: actions/checkout@v4
-        with:
-          repository: foxynetapp/core
-          ref: ${{ env.CORE_REF }}
-          path: core
       - uses: ./android/.github/actions/toolchain
         with:
           ndk-version: ${{ env.NDK_VERSION }}
+          rust: 'false'
+      # the core release's own Android build (libfoxy.so + bindings): no Rust build here
+      - uses: ./android/.github/actions/core
+        with:
+          ref: ${{ env.CORE_REF }}
 
       - name: Signing key
         env:
@@ -43,13 +43,9 @@ jobs:
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
-      - name: IKEv2 / L2TP engine (strongSwan + OpenSSL)
-        working-directory: android
-        run: |
-          git clone --quiet https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
-          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          VCPKG_ROOT="$RUNNER_TEMP/vcpkg" ./engines/ike/build.sh
-          test -f engines/ike/out/arm64-v8a/libfoxyike.so -a -f engines/ike/out/x86_64/libfoxyike.so
+      - uses: ./android/.github/actions/ike
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
 
       - name: Default geo files (Xray-core's own)
         working-directory: android
@@ -67,8 +63,9 @@ jobs:
       - name: Build APKs and App Bundle
         working-directory: android
         run: |
-          ./gradlew --no-daemon :app:assembleRelease -Pfoxy.apks
-          ./gradlew --no-daemon :app:bundleRelease
+          # two runs: ABI splits (-Pfoxy.apks) build no AAB; the second reuses the first's daemon
+          ./gradlew -Pfoxy.coreDist="$CORE_DIST" :app:assembleRelease -Pfoxy.apks
+          ./gradlew -Pfoxy.coreDist="$CORE_DIST" :app:bundleRelease
 
       - name: Check 16 KB page alignment
         working-directory: android

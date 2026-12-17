@@ -166,10 +166,19 @@ val bindgen = tasks.register<UniffiBindgen>("uniffiBindgen") {
     outDir.set(layout.buildDirectory.dir("generated/uniffi"))
 }
 
+// A foxy-core release's Android build (`foxy.coreDist=` the extracted foxy-core folder: jniLibs/ and kotlin/) in place
+// of building libfoxy.so and its bindings from the core checkout
+val coreDist = providers.gradleProperty("foxy.coreDist").orNull?.let { file(it) }
+
 androidComponents.onVariants { v: ApplicationVariant ->
-    v.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::outDir)
+    if (coreDist != null) {
+        v.sources.jniLibs?.addStaticSourceDirectory(coreDist.resolve("jniLibs").path)
+        v.sources.kotlin?.addStaticSourceDirectory(coreDist.resolve("kotlin").path)
+    } else {
+        v.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::outDir)
+        v.sources.kotlin?.addGeneratedSourceDirectory(bindgen, UniffiBindgen::outDir)
+    }
     v.sources.jniLibs?.addGeneratedSourceDirectory(goEngines, GoEngines::outDir)
-    v.sources.kotlin?.addGeneratedSourceDirectory(bindgen, UniffiBindgen::outDir)
     // The default geo set (geoip.dat, geosite.dat), packaged as assets/geo/: `foxy.geo=` in local.properties (a
     // folder holding both), else Xray-core's own from engines/geo/fetch.sh
     (localProps.getProperty("foxy.geo")?.let { file(it) } ?: rootProject.file("engines/geo/out")).takeIf { it.resolve("geoip.dat").isFile }?.let { geo ->
