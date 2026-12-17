@@ -199,6 +199,7 @@ class Importer(private val core: FoxyCore) {
                     val r = run(json.parseToJsonElement(core.assetRequest(u, null)).jsonObject) { read, total ->
                         if (read - shown >= 64 * 1024 || read == total) { shown = read; geo.update { it + (u to GeoDl.Running(read, total)) } }
                     }
+                    check(r.status in 200..299) { "HTTP ${r.status}" } // not "Done" for an error page: core would reject it after Add
                     f.parentFile?.mkdirs()
                     f.writeBytes(r.body)
                     prefetched[u] = r.status to r.headersJson
