@@ -83,7 +83,7 @@ data class Session(val conn: Conn = Conn.Disconnected, val up: Long = 0, val dow
 data class AppState(
     val groups: List<Group> = emptyList(),
     val servers: Map<Long, List<Server>> = emptyMap(),
-    /** The server the main screen shows (last target, else the first one). */
+    /** The server Connect uses next and the server list marks (core's last target, else the first one). */
     val selected: Server? = null,
     val session: Session = Session(),
     val loaded: Boolean = false,
@@ -110,6 +110,12 @@ data class AppState(
 ) {
     val empty: Boolean get() = loaded && servers.values.all { it.isEmpty() }
     fun group(id: Long) = groups.firstOrNull { it.id == id }
+    /** The session's server while one runs, else [selected]: what the card, notification, tile and widget show. A copy
+     *  saved while connected is selected without moving the tunnel. */
+    val shown: Server? get() {
+        val id = when (val c = session.conn) { is Conn.Connecting -> c.server; is Conn.Connected -> c.server; is Conn.Error -> c.server; else -> null }
+        return id?.let { i -> servers.values.firstNotNullOfOrNull { l -> l.firstOrNull { it.id == i } } } ?: selected
+    }
 }
 
 /**

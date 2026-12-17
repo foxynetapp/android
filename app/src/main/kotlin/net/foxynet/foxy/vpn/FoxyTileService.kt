@@ -36,10 +36,10 @@ class FoxyTileService : TileService() {
         t.label = getString(R.string.tile_label)
         t.state = when (conn) { is Conn.Connected, is Conn.Connecting -> Tile.STATE_ACTIVE; else -> Tile.STATE_INACTIVE }
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = when {
-            st.selected == null -> getString(R.string.tile_no_server)
+            st.shown == null -> getString(R.string.tile_no_server)
             conn is Conn.Connecting -> getString(R.string.tile_connecting)
             conn is Conn.Error -> getString(R.string.tile_failed)
-            else -> st.selected.name
+            else -> st.shown?.name
         }
         if (Build.VERSION.SDK_INT >= 30) t.stateDescription = t.subtitle
         t.updateTile()
