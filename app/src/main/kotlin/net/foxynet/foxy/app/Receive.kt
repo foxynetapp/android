@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import uniffi.foxy.ShareReceiver
 import uniffi.foxy.ShareSend
 import uniffi.foxy.shareAnsweredPort
@@ -11,6 +12,7 @@ import uniffi.foxy.shareDiscoveryPort
 import uniffi.foxy.shareMaxResponders
 import uniffi.foxy.shareProbe
 import uniffi.foxy.shareRequestComplete
+import java.nio.ByteBuffer
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -53,11 +55,40 @@ private fun lanNetwork(ctx: Context): Network? {
     }
 }
 
-/** Site-local IPv4 addresses (with their broadcast) of up, non-tunnel interfaces: Wi-Fi or Ethernet. */
+/** Site-local IPv4 addresses (with their broadcast) of up, non-tunnel interfaces, Wi-Fi-like ones first. */
 private fun lanAddresses() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
     .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.name.startsWith("tun") }
+    .sortedBy { n -> if (listOf("wlan", "swlan", "ap", "eth").any { n.name.startsWith(it) }) 0 else 1 } // mobile data (rmnet) last
     .flatMap { it.interfaceAddresses }
     .filter { it.address is Inet4Address && it.address.isSiteLocalAddress }
+
+/**
+ * This device's LAN address and its broadcast: the Wi-Fi or Ethernet network's own (the one UDP uses), else a scan
+ * (no such network: this phone is the hotspot).
+ */
+private fun lanAddress(ctx: Context): Pair<InetAddress, InetAddress?>? {
+    val la = lanNetwork(ctx)?.let { ctx.getSystemService(ConnectivityManager::class.java)?.getLinkProperties(it) }
+        ?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+    if (la != null) {
+        val mask = if (la.prefixLength == 0) 0 else -1 shl (32 - la.prefixLength)
+        val bcast = ByteBuffer.wrap(la.address.address).int or mask.inv()
+        return la.address to InetAddress.getByAddress(ByteBuffer.allocate(4).putInt(bcast).array())
+    }
+    return lanAddresses().firstOrNull()?.let { it.address to it.broadcast }
+}
+
+/** How one send went, best first. */
+enum class SendOutcome {
+    Sent,
+    /** The text went out but its confirmation didn't come back: it may have arrived. */
+    Unconfirmed,
+    /** A device answered but doesn't show that code (or it expired). */
+    WrongCode,
+    /** Couldn't connect, or the device went away before the text was sent. */
+    Unreachable,
+    /** No device answered the search. */
+    NoDevice,
+}
 
 /**
  * "Receive from another device" (core `share::receive`): a LAN-only HTTP server plus a UDP discovery listener
@@ -68,7 +99,7 @@ private fun lanAddresses() = NetworkInterface.getNetworkInterfaces()?.toList().o
  */
 class ReceiveServer(ctx: Context) : AutoCloseable {
     private val receiver = ShareReceiver(random(8), System.currentTimeMillis())
-    private val address: InetAddress = lanAddresses().firstOrNull()?.address ?: throw IOException("no LAN address")
+    private val address: InetAddress = lanAddress(ctx)?.first ?: throw IOException("no LAN address")
     // bound to the LAN address only, never 0.0.0.0
     private val server = ServerSocket(0, 8, address)
     // discovery binds the wildcard address (a socket bound to one address gets no broadcasts); core answers LAN
@@ -80,6 +111,9 @@ class ReceiveServer(ctx: Context) : AutoCloseable {
             bind(InetSocketAddress(shareDiscoveryPort().toInt()))
         }
     }.getOrNull()
+    // many Wi-Fi drivers drop broadcasts (discovery probes) without it; held while the sheet is open
+    private val multicast = ctx.applicationContext.getSystemService(WifiManager::class.java)?.createMulticastLock("foxy-rx")
+        ?.apply { setReferenceCounted(false); runCatching { acquire() } }
 
     /** The QR code's text. */
     val qr: String = receiver.qr(address.hostAddress!!.substringBefore('%'), server.localPort.toUShort())
@@ -118,6 +152,7 @@ class ReceiveServer(ctx: Context) : AutoCloseable {
     override fun close() {
         runCatching { server.close() }
         runCatching { udp?.close() }
+        runCatching { multicast?.release() }
     }
 }
 
@@ -133,7 +168,7 @@ class Sender(private val ctx: Context) {
             u.soTimeout = 250
             val port = shareDiscoveryPort().toInt()
             val probe = shareProbe()
-            val to = (listOf(InetAddress.getByName("255.255.255.255")) + lanAddresses().mapNotNull { it.broadcast }).distinct()
+            val to = listOfNotNull(InetAddress.getByName("255.255.255.255"), lanAddress(ctx)?.second).distinct()
             val found = LinkedHashMap<InetAddress, InetSocketAddress>()
             val buf = ByteArray(64)
             val until = System.currentTimeMillis() + 1_500
@@ -152,27 +187,38 @@ class Sender(private val ctx: Context) {
         }
     }.getOrDefault(emptyList())
 
-    /** A typed code: tries the receivers found until one that knows the code takes [text]. */
-    fun sendTyped(code: String, text: String): Boolean = discover().take(shareMaxResponders().toInt()).any { sendTo(it, code, text) }
+    /** A typed code: tries the receivers found until one that knows the code takes [text]; else the best outcome. */
+    fun sendTyped(code: String, text: String): SendOutcome {
+        var best = SendOutcome.NoDevice
+        for (a in discover().take(shareMaxResponders().toInt())) {
+            val o = sendTo(a, code, text)
+            if (o == SendOutcome.Sent) return o
+            if (o < best) best = o
+        }
+        return best
+    }
 
     /** One exchange with one receiver (also the scanned-QR path, with the QR's address and code). */
-    fun sendTo(addr: InetSocketAddress, code: String, text: String): Boolean = runCatching {
+    fun sendTo(addr: InetSocketAddress, code: String, text: String): SendOutcome = runCatching {
         ShareSend(code, random(64)).use { s ->
-            val first = exchange(addr, s.first()) ?: return false
-            val second = s.seal(first, text) ?: return false
-            exchange(addr, second)?.let { s.done(it) } ?: false
+            val first = exchange(addr, s.first()) ?: return SendOutcome.Unreachable
+            val second = s.seal(first, text) ?: return SendOutcome.WrongCode
+            // the text went out once the request is written: a lost reply is "may have arrived", not a failure
+            val reply = try { exchange(addr, second) } catch (_: IOException) { return SendOutcome.Unreachable } ?: return SendOutcome.Unconfirmed
+            if (s.done(reply)) SendOutcome.Sent else SendOutcome.WrongCode
         }
-    }.getOrDefault(false)
+    }.getOrDefault(SendOutcome.Unreachable)
 
-    /** A plain socket: Android's cleartext policy covers HTTP clients, and the payload is sealed anyway. */
-    private fun exchange(addr: InetSocketAddress, request: ByteArray): ByteArray? = runCatching {
-        Socket().use { s ->
-            lanNetwork(ctx)?.bindSocket(s)
-            s.connect(addr, 3_000)
-            s.soTimeout = 5_000
-            s.getOutputStream().write(request)
-            s.getOutputStream().flush()
-            s.getInputStream().readMessage()
-        }
-    }.getOrNull()
+    /**
+     * A plain socket: Android's cleartext policy covers HTTP clients, and the payload is sealed anyway. Throws when
+     * it can't connect or write; null when the reply doesn't come back whole.
+     */
+    private fun exchange(addr: InetSocketAddress, request: ByteArray): ByteArray? = Socket().use { s ->
+        lanNetwork(ctx)?.bindSocket(s)
+        s.connect(addr, 3_000)
+        s.soTimeout = 5_000
+        s.getOutputStream().write(request)
+        s.getOutputStream().flush()
+        runCatching { s.getInputStream().readMessage() }.getOrNull()?.takeIf { shareRequestComplete(it) }
+    }
 }
