@@ -37,11 +37,11 @@ machine. The engines (Xray-core, sing-box, amneziawg-go, strongSwan) run in-proc
 
 Download the APK for your device from [Releases](https://github.com/foxynetapp/android/releases):
 
-| File | For |
-|---|---|
-| `foxy-<version>-arm64-v8a.apk` | Almost every phone and tablet from the last decade |
-| `foxy-<version>-x86_64.apk` | Emulators, Chromebooks, x86 tablets |
-| `foxy-<version>-universal.apk` | Either (bigger) |
+| Shown as | File | For |
+|---|---|---|
+| Android (most phones, arm64) | `foxy-v<version>-arm64-v8a.apk` | Almost every phone and tablet from the last decade |
+| Android (x86_64: emulators, Chromebooks) | `foxy-v<version>-x86_64.apk` | Emulators, Chromebooks, x86 tablets |
+| Android (all devices) | `foxy-v<version>-universal.apk` | Either (bigger) |
 
 Requirements: Android 8.0 (API 26) or newer. Open the APK and allow installs from your browser or file manager
 when Android asks. Each release lists SHA-256 checksums in `SHA256SUMS`.

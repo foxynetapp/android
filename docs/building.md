@@ -146,7 +146,8 @@ PR builds skip the IKE engine.
 2. Builds the IKE engine (fresh vcpkg clone) and fetches the default geo files. It fails if either is missing.
 3. Checks the tag against `foxy.version`.
 4. Builds the per-ABI and universal APKs and the App Bundle, and checks 16 KB alignment.
-5. Publishes a GitHub release (a pre-release for tags with `-`) with the APKs, the AAB and `SHA256SUMS`.
+5. Publishes a GitHub release (a pre-release for tags with `-`) with the APKs, the AAB and `SHA256SUMS`, each with a
+   readable label on the release page ("Foxy 1.2.0 – Android (all devices)"); the file names don't change.
 
 Repository secrets for releases:
 

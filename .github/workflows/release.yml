@@ -88,7 +88,19 @@ jobs:
         working-directory: android
         run: |
           pre=""; [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
-          gh release create "$GITHUB_REF_NAME" ../dist/* --title "Foxy $GITHUB_REF_NAME" --generate-notes $pre
+          # what the release page shows; file names stay as they are
+          v=${GITHUB_REF_NAME#v}
+          label() {
+            case "$1" in
+              *-arm64-v8a.apk) echo "Foxy $v – Android (most phones, arm64)" ;;
+              *-universal.apk) echo "Foxy $v – Android (all devices)" ;;
+              *-x86_64.apk) echo "Foxy $v – Android (x86_64: emulators, Chromebooks)" ;;
+              *.aab) echo "Foxy $v – Android App Bundle (.aab, for app stores, not installable)" ;;
+              SHA256SUMS) echo "Foxy $v – SHA-256 checksums (all files)" ;;
+            esac
+          }
+          files=(); for f in ../dist/*; do l=$(label "$(basename "$f")"); files+=("$f${l:+#$l}"); done
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "Foxy $GITHUB_REF_NAME" --generate-notes $pre
 
       - name: Clean up signing key
         if: always()
