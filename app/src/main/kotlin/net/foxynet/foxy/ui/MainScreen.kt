@@ -730,12 +730,13 @@ private fun Addresses(state: AppState, s: Strings, actions: MainActions) {
 @Composable
 private fun ErrorBox(state: AppState, s: Strings, actions: MainActions, toProblem: () -> Unit) {
     val c = Foxy.colors
-    val reason = (state.session.conn as? Conn.Error)?.message?.let { s.t(it) }.orEmpty()
+    val id = (state.session.conn as? Conn.Error)?.message.orEmpty()
+    val reason = s.t(id)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.errSoft).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Lead(s.t("ui-error-title"), c.err, reason)
+        Lead(s.t(uniffi.foxy.errorHeading(id)), c.err, reason)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // neutral solid: brand orange is reserved
             Pill(s.t("ui-retry"), c.fg, c.bg, null) { actions.toggle() }
