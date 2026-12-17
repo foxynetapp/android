@@ -138,7 +138,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
         override fun openLog() { sheet = "log" }
         override fun exportLog() = saveLog.launch("foxy-log-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".txt")
         override fun checkIp() = store.checkIp()
-        override fun testPing() = store.testLatency(listOfNotNull(state.selected))
+        override fun testPing() = store.testLatency(listOfNotNull(state.shown))
         override fun dns() = store.dns()
         override fun lanIp() = store.lanIp()
         override fun speedTest() = net.foxynet.foxy.app.SpeedTest(app.core)
@@ -184,7 +184,7 @@ fun FoxyRoot(app: FoxyApp, shared: MutableState<String?>) {
                             "group" -> GroupSheet(app.core, groupTarget, state.servers[groupTarget]?.size ?: 0, state.usub[groupTarget], usubActions, { store.logout(it) }, onClose = { sheet = "servers" },
                                 onRefresh = { store.refreshNow(it) },
                                 onDeleting = { keep -> if (!keep) store.endSessionUsing(state.servers[groupTarget].orEmpty().map { it.id }) }) { store.reload(); sheet = "servers" }
-                            "share" -> (shareTarget ?: state.selected)?.let { ShareSheet(app.core, it, onClose = { sheet = if (shareTarget != null) "servers" else null; shareTarget = null }) }
+                            "share" -> (shareTarget ?: state.shown)?.let { ShareSheet(app.core, it, onClose = { sheet = if (shareTarget != null) "servers" else null; shareTarget = null }) }
                             "groupshare" -> shareGroup?.let { g -> GroupShareSheet(app.core, g, state.servers[g.id]?.size ?: 0, onClose = { sheet = "servers"; shareGroup = null }) }
                             "log" -> LogSheet(logHosts, onClose = { sheet = null })
                             "settings" -> SettingsSheet(app.core, onClose = { sheet = null }, onLanguage = { store.setLocale(it) }, onTheme = { theme = it }, openPerApp = { sheet = "perapp" }, openNotices = { sheet = "notices" }, initialQuery = settingsQuery, rootScroll = settingsScroll,

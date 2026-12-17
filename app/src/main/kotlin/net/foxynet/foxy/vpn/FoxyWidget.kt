@@ -47,7 +47,7 @@ class FoxyWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val st = (ctx.applicationContext as FoxyApp).store.state.value
             val conn = st.session.conn
-            val sel = st.selected
+            val sel = st.shown
             val on = conn is Conn.Connected && sel != null
             val name = sel?.name ?: ctx.getString(R.string.tile_no_server)
             val v = RemoteViews(ctx.packageName, R.layout.widget)

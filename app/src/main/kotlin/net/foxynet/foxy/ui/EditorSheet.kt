@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -43,6 +45,7 @@ import net.foxynet.foxy.app.Group
 import net.foxynet.foxy.app.json
 import net.foxynet.foxy.app.Latency
 import net.foxynet.foxy.ui.theme.Foxy
+import net.foxynet.foxy.ui.theme.flat
 import uniffi.foxy.FoxyCore
 import uniffi.foxy.FoxyException
 import uniffi.foxy.keyPair
@@ -56,7 +59,9 @@ sealed interface EditTarget {
     data class New(val protocol: String, val group: Long = Group.MY_SERVERS) : EditTarget
 }
 
-private class Draft(val id: Long?, val group: Long, val protocol: String, val name: String, val doc: String, val country: String?, val overrides: String)
+/** [copyOf]: the subscription a server is copied from. Its servers can't be edited in place: Save adds a copy to My
+ *  servers, which becomes the selection. */
+private class Draft(val id: Long?, val group: Long, val protocol: String, val name: String, val doc: String, val country: String?, val overrides: String, val copyOf: String? = null, val source: String = name)
 
 private fun issuesOf(j: String): Map<String, String> = json.parseToJsonElement(j).jsonArray.associate {
     it.jsonObject["field"]!!.jsonPrimitive.content to it.jsonObject["message"]!!.jsonPrimitive.content
@@ -87,9 +92,12 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
             when (target) {
                 is EditTarget.Existing -> {
                     val sv = json.parseToJsonElement(core.server(target.id)).jsonObject
-                    Draft(target.id, sv["group"]!!.jsonPrimitive.content.toLong(), sv["protocol"]!!.jsonPrimitive.content,
-                        sv["name"]!!.jsonPrimitive.content, sv["data"]!!.jsonArray[1].jsonPrimitive.content,
-                        sv["country"]?.jsonPrimitive?.content?.takeIf { it != "null" }, sv["overrides"]?.toString().orEmpty())
+                    val group = sv["group"]!!.jsonPrimitive.content.toLong()
+                    val sub = json.decodeFromString<List<Group>>(core.groups()).firstOrNull { it.id == group && it.sub != null }
+                    val name = sv["name"]!!.jsonPrimitive.content
+                    Draft(target.id.takeIf { sub == null }, if (sub == null) group else Group.MY_SERVERS, sv["protocol"]!!.jsonPrimitive.content,
+                        if (sub == null) name else s.t("ui-ed-copy-name", "name" to name), sv["data"]!!.jsonArray[1].jsonPrimitive.content,
+                        sv["country"]?.jsonPrimitive?.content?.takeIf { it != "null" }, sv["overrides"]?.toString().orEmpty(), sub?.name, name)
                 }
                 is EditTarget.New -> Draft(null, target.group, target.protocol, "", core.template(target.protocol), null, "")
             }
@@ -101,7 +109,8 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
     }
     val d = draft
     val doc: JsonElement = docText?.let { json.parseToJsonElement(it) } ?: JsonObject(emptyMap())
-    val dirty = d != null && (name != d.name || json.parseToJsonElement(d.doc) != doc)
+    // a copy is unsaved from the start, as on desktop
+    val dirty = d != null && (d.copyOf != null || name != d.name || json.parseToJsonElement(d.doc) != doc)
     // after a save attempt, issues follow the edits (core's cross-field validation)
     LaunchedEffect(docText, tried) {
         if (!tried || d == null) return@LaunchedEffect
@@ -137,6 +146,7 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
     val title = when {
         openPages.isNotEmpty() -> s.t(openPages.last()["label"]!!.jsonPrimitive.content)
         d == null -> s.t("ui-ed-edit")
+        d.copyOf != null -> s.t("ui-ed-copy-of", "name" to d.source)
         d.id == null -> s.t("ui-ed-new")
         else -> serverName
     }
@@ -156,6 +166,12 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
             if (f == null || d == null) return@Column
             val onPage: (JsonObject) -> Unit = { pages = pages + it["label"]!!.jsonPrimitive.content }
             if (openPages.isEmpty()) {
+                d.copyOf?.let { sub ->
+                    Row(Modifier.padding(bottom = 14.dp).fillMaxWidth().flat(c, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FIcon(Icon.Duplicate, c.fg2, 15.dp)
+                        FText(s.t("ui-ed-copy-banner", "sub" to sub), 12.sp, color = c.fg2, modifier = Modifier.weight(1f))
+                    }
+                }
                 FText(s.t("ui-ed-name"), 12.sp, FontWeight.SemiBold, color = c.fg2)
                 Box(Modifier.padding(top = 5.dp)) { TextBox(name.orEmpty(), s.t("ui-ed-name"), placeholder = s.t("ui-ed-name-ph")) { name = it } }
                 FormSections(f, doc, issues, host, { docText = it.toString() }, onPage)
@@ -190,10 +206,12 @@ fun EditorSheet(core: FoxyCore, target: EditTarget, onTest: suspend (protocol: S
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (issues.isNotEmpty()) FText(s.t("ui-ed-issues", "n" to s.num(issues.size.toString())), 12.sp, FontWeight.SemiBold, color = c.err)
                 }
-                BarButton(s.t(if (d.id == null) "ui-ed-add" else "ui-ed-save"), primary = true) {
+                BarButton(s.t(if (d.id == null && d.copyOf == null) "ui-ed-add" else "ui-ed-save"), primary = true) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) {
-                            runCatching { core.saveServer(d.id, d.group, name.orEmpty().trim().ifEmpty { protocolLabel(s, d.protocol) }, d.protocol, docText!!, d.country, d.overrides) }.logged("editor", "save")
+                            val n = name.orEmpty().trim().ifEmpty { protocolLabel(s, d.protocol) }
+                            // a copy becomes the selection (core's last target), which onSaved's reload picks up
+                            runCatching { if (d.copyOf != null) core.saveCopy(d.group, n, d.protocol, docText!!, d.country, d.overrides) else core.saveServer(d.id, d.group, n, d.protocol, docText!!, d.country, d.overrides) }.logged("editor", if (d.copyOf != null) "save copy" else "save")
                         }
                         r.onSuccess { onSaved(it) }.onFailure { e ->
                             tried = true

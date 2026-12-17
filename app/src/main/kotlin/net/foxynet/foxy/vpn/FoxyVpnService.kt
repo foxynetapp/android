@@ -705,7 +705,7 @@ class FoxyVpnService : VpnService() {
     private fun goForeground(connected: Boolean) {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, FoxyVpnService::class.java).setAction(ACTION_DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
-        val server = app.store.state.value.selected?.name ?: getString(R.string.app_name)
+        val server = app.store.state.value.shown?.name ?: getString(R.string.app_name)
         val public = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(getString(R.string.app_name)).setContentText(getString(R.string.notif_public)).build()
         val b = Notification.Builder(this, CHANNEL)

@@ -167,7 +167,7 @@ interface MainActions {
     fun openLog()
     fun exportLog()
     fun checkIp()
-    /** Re-tests the selected server's latency (the ping tile's refresh). */
+    /** Re-tests the shown server's latency (the ping tile's refresh). */
     fun testPing()
     fun dns(): String?
     fun lanIp(): String?
@@ -300,7 +300,7 @@ fun RoundButton(icon: Icon, label: String, size: Dp, modifier: Modifier = Modifi
 @Composable
 private fun ConnectionBar(st: MainState, l: Look, state: AppState, s: Strings, actions: MainActions) {
     val c = Foxy.colors
-    val sel = state.selected
+    val sel = state.shown
     Row(
         Modifier.statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 66.dp).fillMaxWidth().heightIn(min = 52.dp)
             .glass(c, LocalHaze.current, GlassLevel.Bar, RoundedCornerShape(18.dp)).background(c.bg.copy(alpha = 0.8f)).padding(start = 12.dp, end = 6.dp),
@@ -332,7 +332,7 @@ private fun ConnectionBar(st: MainState, l: Look, state: AppState, s: Strings, a
 // ---------- hero ----------
 
 private fun globeState(st: MainState, state: AppState) = when (st) {
-    MainState.On -> GlobeState.Connected(state.selected?.country.orEmpty())
+    MainState.On -> GlobeState.Connected(state.shown?.country.orEmpty())
     MainState.Connecting -> GlobeState.Connecting
     MainState.Error -> GlobeState.Error
     else -> GlobeState.Idle
@@ -436,7 +436,7 @@ private fun ConnectBurst(done: () -> Unit) {
 @Composable
 private fun PinLabel(state: AppState, s: Strings, actions: MainActions) {
     val c = Foxy.colors
-    val sel = state.selected
+    val sel = state.shown
     val name = sel?.name.orEmpty()
     val cc = sel?.country.orEmpty()
     val green = FoxyColors.ConnectedBorder
@@ -576,7 +576,7 @@ private class ProblemLock(
 @Composable
 private fun ServerCard(st: MainState, state: AppState, s: Strings, actions: MainActions) {
     val c = Foxy.colors
-    val sel = state.selected
+    val sel = state.shown
     val name = sel?.name.orEmpty()
     val group = sel?.let { state.group(it.group)?.name }.orEmpty()
     val green = FoxyColors.ConnectedBorder
@@ -646,8 +646,8 @@ private fun FirstServerCard(s: Strings, actions: MainActions) {
 private fun Stats(st: MainState, state: AppState, s: Strings, actions: MainActions) {
     val c = Foxy.colors
     val dash = "—"
-    val testing = state.selected?.id in state.testing
-    val ping = state.selected?.let { state.latency[it.id]?.ms }?.toString() ?: dash
+    val testing = state.shown?.id in state.testing
+    val ping = state.shown?.let { state.latency[it.id]?.ms }?.toString() ?: dash
     val rates = if (st == MainState.On) liveRates() else null
     fun mbps(bps: Double?) = bps?.let { "%.1f".format(it * 8 / 1e6) } ?: dash
     val tiles = listOf(Triple("ui-stat-up", mbps(rates?.first), "ui-unit-mbps"), Triple("ui-stat-ping", ping, "ui-unit-ms"), Triple("ui-stat-down", mbps(rates?.second), "ui-unit-mbps"))
@@ -660,7 +660,7 @@ private fun Stats(st: MainState, state: AppState, s: Strings, actions: MainActio
                     FText(s.num(value), 19.sp, FontWeight.SemiBold, tabular = true)
                     FText(s.t(if (isPing && testing) "ui-lat-testing" else unit), 10.sp, color = c.muted)
                 }
-                if (isPing && state.selected != null)
+                if (isPing && state.shown != null)
                     RoundButton(Icon.Refresh, s.t("ui-test-latency"), 32.dp, Modifier.align(Alignment.TopEnd).alpha(if (testing) 0.4f else 1f),
                         tint = c.muted, iconSize = 14.dp, enabled = !testing) { actions.testPing() }
             }
@@ -779,11 +779,11 @@ private fun ProblemSection(st: MainState, state: AppState, s: Strings, actions: 
             }
         }
         Spacer(Modifier.height(22.dp))
-        SpeedSection(st, s, state.selected?.name.takeIf { state.session.conn is Conn.Connected }, actions)
+        SpeedSection(st, s, state.shown?.name.takeIf { state.session.conn is Conn.Connected }, actions)
         Spacer(Modifier.height(22.dp))
         FText(s.t("ui-info-title"), 13.sp, FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         Spacer(Modifier.height(8.dp))
-        val sel = state.selected
+        val sel = state.shown
         val info = listOf(
             "ui-info-server" to (sel?.let { if (it.country.isNullOrEmpty()) it.name else "${it.name} · ${it.country.uppercase()}" } ?: "—"),
             "ui-info-protocol" to (sel?.let { protocolLabel(s, it.protocol) } ?: "—"),
