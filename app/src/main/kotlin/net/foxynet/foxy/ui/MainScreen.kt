@@ -788,7 +788,9 @@ private fun ProblemSection(st: MainState, state: AppState, s: Strings, actions: 
             "ui-info-server" to (sel?.let { if (it.country.isNullOrEmpty()) it.name else "${it.name} · ${it.country.uppercase()}" } ?: "—"),
             "ui-info-protocol" to (sel?.let { protocolLabel(s, it.protocol) } ?: "—"),
             "ui-info-engine" to (state.engine ?: "—"),
-            "ui-info-traffic-mode" to s.t("ui-traffic-tun"),
+            // the mode the running attempt uses (a TUN-only server ignores the proxy modes)
+            "ui-info-traffic-mode" to (state.session.trafficMode.takeIf { state.session.conn is Conn.Connected }
+                ?.let { s.t(when (it) { "SystemProxy" -> "traffic-proxy"; "LocalProxy" -> "traffic-local-proxy"; else -> "ui-traffic-tun" }) } ?: "—"),
             "ui-info-session" to ((state.session.conn as? Conn.Connected)?.let { sessionClock(it.connectedMs) } ?: "—"),
         )
         GlassBox(Modifier.fillMaxWidth()) {

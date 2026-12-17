@@ -272,6 +272,9 @@ class FoxyVpnService : VpnService() {
     /** Starts the engines; returns the fact to report (Up or Failed). */
     private fun startEngines(s: FoxySession, start: JsonObject): () -> String? {
         network = start["network"]?.jsonObject
+        Log.i(TAG, "start: ${network?.get("mode")?.jsonPrimitive?.contentOrNull} mode")
+        // what live info tells the user this attempt doesn't apply (an ignored traffic mode, skipped rules)
+        (network?.get("notices") as? JsonArray)?.forEach { Log.i(TAG, "notice: ${it.jsonPrimitive.content}") }
         engineState.value = engineLabel(start)
         lanState.value = (network?.get("lan_ports") as? JsonArray)?.mapNotNull { it.jsonPrimitive.intOrNull }.orEmpty()
         val started = mutableListOf<Long>()
