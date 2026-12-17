@@ -88,6 +88,24 @@ object Log {
         rotations++
     }
 
+    /**
+     * Clear in the log viewer: both files emptied (export and a reopened viewer start here), counted as a rotation so
+     * an open reader starts over. The new file is opened first: if that fails, logging goes on as before.
+     */
+    fun clear() {
+        synchronized(this) {
+            val d = dir ?: return
+            val fresh = FileOutputStream(File(d, "foxy.log"), false)
+            runCatching { out?.close() }
+            out = fresh
+            size = 0
+            rotations++
+            val prev = File(d, "foxy.log.1")
+            if (!prev.delete() && prev.exists()) throw java.io.IOException("couldn't delete ${prev.name}")
+        }
+        i("log", "log cleared by the user")
+    }
+
     /** Both files as one text, oldest first; taken under the write lock so a rotation can't split it. */
     @Synchronized fun text(): String = files().filter { it.exists() }.joinToString("") { it.readText() }
 
